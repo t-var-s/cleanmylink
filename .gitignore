@@ -22,6 +22,3 @@ skills-lock.json
 
 #editors
 *.swp
-
-# Throwaway spike pages, deployed by hand, never built or committed
-spike/
