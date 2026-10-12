@@ -924,7 +924,7 @@ manual_verified:
     tool: manual Safari verification
     verified_on: 2026-10-12
     build: spike alias deploy 6acd48fbefde61e387c3ecd1
-    device: iPhone, iOS 27, Safari, spike--cleanmylink-viewfromtheweb.netlify.app
+    device: iPhone, iOS 27, Safari and the home-screen app, spike--cleanmylink-viewfromtheweb.netlify.app
     setup:
       - deploy the spike with npx netlify deploy --dir=spike --alias=spike --no-build
       - open /clipboard-promise.html on the iPhone
@@ -937,7 +937,23 @@ manual_verified:
       - ClipboardItem and clipboard.write exist
       - the 2 s and 6 s writes both resolve, and the pasted value matches the one the log named
       - locking the phone during the 6 s wait does not make the write reject
-    observed: all green, including the 6 s write interrupted by the lock screen. The awaited single-write path of the cleaning flow is viable on iOS Safari
+    observed: all green in Safari and again from the home screen, including the 6 s write interrupted by the lock screen. The awaited single-write path of the cleaning flow is viable on iOS
+
+  - id: clipboard-promise-chromium
+    type: browser
+    tool: manual browser verification
+    verified_on: 2026-10-12
+    build: spike alias deploy 6acd48fbefde61e387c3ecd1
+    device: desktop Chromium browser, spike--cleanmylink-viewfromtheweb.netlify.app
+    setup:
+      - open /clipboard-promise.html
+    steps:
+      - read the Support list
+      - click writeText now, then the 2 s and 6 s promise buttons, pasting into the field after each
+    expected:
+      - ClipboardItem and clipboard.write exist
+      - the 2 s and 6 s writes both resolve and the pasted value matches
+    observed: same results as iOS, all green. Chromium accepts a promise-valued ClipboardItem, so the single-write path needs no two-write fallback there
 
 known_failures:
   - id: ios-keyboard-gap
@@ -964,7 +980,7 @@ gaps:
   - clipboard permission-denied handling is still covered by manual browser verification rather than automated browser tests
   - service worker registration, update lifecycle, and offline cache reuse are still covered by manual browser verification rather than automated browser tests
   - the browser-* playwright-cli entries above were rewritten for the paste target on 2026-10-07 and have not been re-run against it; the unit tests and a 390x844 and 1280x800 screenshot pass of the idle, hold, Copy, and update states are what covers them today
-  - "clipboard spike, remaining browsers: spike/clipboard-promise.html, deployed with npx netlify deploy --dir=spike --alias=spike --no-build, still has to run on the iOS home-screen app, macOS Safari, Chrome, and Firefox: whether ClipboardItem exists, and whether a write whose text/plain promise settles after 2 s and after 6 s resolves and lands on the clipboard. See manual_verified clipboard-promise-ios for the iPhone result"
+  - "clipboard spike, remaining browsers: spike/clipboard-promise.html, deployed with npx netlify deploy --dir=spike --alias=spike --no-build, still has to run on Firefox, and on macOS Safari for completeness: whether ClipboardItem exists, and whether a write whose text/plain promise settles after 2 s and after 6 s resolves and lands on the clipboard. iOS Safari, the home-screen app, and Chromium are verified under manual_verified. How Firefox fails, if it does, decides what the two-write fallback keys on"
   - "settings page with the keyboard open on the iPhone: the resolver field is the first text input in the app. Check the layout, the focus ring, and interactive-widget=resizes-content when the field is focused, and that Safari does not zoom into the 16px field"
   - "settings page resolver field against a real resolver: the three error messages, the checking label, and the saved endpoint showing again after a return to settings. Until a server with an https endpoint exists, the only live check is thread B's fake resolver on http://localhost:8787"
   - "history titles on a device: a titled entry clamped to two lines with the URL beneath it, on both layouts, once a resolver attaches meta. Until then only hand-written entries in IndexedDB show the rendering"

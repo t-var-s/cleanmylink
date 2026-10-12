@@ -517,7 +517,7 @@ npx netlify deploy --dir=spike --alias=spike --no-build
 
 The page is then at `https://spike--cleanmylink-viewfromtheweb.netlify.app/clipboard-promise.html`. `--no-build` matters: Netlify CLI 27 runs the build command by default, which would be harmless but slow.
 
-Run on 2026-10-12 on an iPhone running iOS 27 in Safari, deploy `6acd48fbefde61e387c3ecd1`: `ClipboardItem` and `clipboard.write` exist, the 2 s and 6 s promise writes both resolved and landed on the clipboard, and locking the phone during the 6 s wait changed nothing. So Safari holds the write open until the promise settles, and thread B can build the single-write awaited path. The home-screen app and the desktop browsers are still to run; `tests.yaml` lists them.
+Run on 2026-10-12, deploy `6acd48fbefde61e387c3ecd1`, on an iPhone running iOS 27 in Safari and again from the home screen, and on a desktop Chromium browser: `ClipboardItem` and `clipboard.write` exist everywhere, the 2 s and 6 s promise writes resolved and landed on the clipboard, and locking the phone during the 6 s wait changed nothing. WebKit documents the rule in its Async Clipboard API post: `write()` must be called inside the gesture handler, and the Blob promises inside the item may resolve later, while a `writeText()` placed after an `await` is refused. So the single-write awaited path is the one to build, and the two-write fallback only exists for a browser that rejects promise-valued items; Firefox is the one still to check, and how it fails decides what the fallback detects. `tests.yaml` carries the results and the gap.
 
 Deploy preview:
 
