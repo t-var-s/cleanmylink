@@ -35,11 +35,13 @@ The hero panel's height follows its content: the status wraps to one line or fiv
 - [`../src/styles.css`](../src/styles.css): mobile-first layout, button, history, settings, view-transition, responsive desktop breakpoint at `960px`, and reduced-motion handling
 - [`../src/transforms.js`](../src/transforms.js): ESM transform registry and shared cleanup logic for URLs and plain text
 - [`../src/diff.js`](../src/diff.js): pure token diff between the text before and after cleaning, used by the transformation display
+- [`../src/resolver.js`](../src/resolver.js): client for the optional link resolver with injected `fetch`: manifest validation, host listing, resolve requests, and the meta normaliser that history reuses
+- [`../contract/`](../contract): one JSON fixture per case of the resolver contract, shared with the resolver repository, with a README on the shape
 - [`../src/app.js`](../src/app.js): app factory and controller for the paste target and the other input sources, the transformation display, clipboard access, history persistence, startup history loading state, responsive layout, button states, and service worker update handling
 - [`../src/main.js`](../src/main.js): browser bootstrap entry that starts the app
 - [`../src/storage.js`](../src/storage.js): async storage adapter used by app and settings controllers
-- [`../src/settings-storage.js`](../src/settings-storage.js): settings normalization, defaulting, serialization, and enabled-transform composition helpers
-- [`../src/settings.js`](../src/settings.js): settings page factory and controller for loading domain settings, rendering domain toggles, saving staged changes, and handling settings storage read/write failures
+- [`../src/settings-storage.js`](../src/settings-storage.js): settings normalization, defaulting, serialization, and enabled-transform composition helpers, plus the resolver settings normaliser, endpoint parser, and equality helper
+- [`../src/settings.js`](../src/settings.js): settings page factory and controller for loading domain settings, rendering domain toggles, the resolver field with its validation and manifest check, saving staged changes, and handling settings storage read/write failures
 - [`../src/settings-main.js`](../src/settings-main.js): browser bootstrap entry that starts the settings page
 - [`../src/sw-template.js`](../src/sw-template.js): service worker template with build-time placeholders for app version and precached app-shell paths
 - [`../public/manifest.webmanifest`](../public/manifest.webmanifest): install metadata and app icons, copied to `dist/` by Vite
@@ -50,8 +52,10 @@ The hero panel's height follows its content: the status wraps to one line or fiv
 - [`../netlify.toml`](../netlify.toml): Netlify build command, publish directory, and cache/security headers
 - [`../test/transforms.test.js`](../test/transforms.test.js): Node test suite for transform behavior
 - [`../test/diff.test.js`](../test/diff.test.js): Node test suite for the tokenizer and the token diff
-- [`../test/storage.test.js`](../test/storage.test.js): Node test suite for the storage adapter and domain-transform settings behavior
-- [`../test/app.test.js`](../test/app.test.js): Node test suite for app module import safety, history behavior, clipboard cleaning, the paste target, document paste and drop sources, the transformation display, the Copy fallback, responsive history ordering, and PWA update button states
+- [`../test/resolver.test.js`](../test/resolver.test.js): Node test suite for the resolver client over the contract fixtures, with a fake `fetch` that serves them
+- [`../test/storage.test.js`](../test/storage.test.js): Node test suite for the storage adapter, domain-transform settings, and resolver settings behavior
+- [`../test/settings.test.js`](../test/settings.test.js): Node test suite for the settings page controller, including the resolver field
+- [`../test/app.test.js`](../test/app.test.js): Node test suite for app module import safety, history behavior including `meta`, clipboard cleaning, the paste target, document paste and drop sources, the transformation display, the Copy fallback, responsive history ordering, the manifest refresh on start, and PWA update button states
 - [`../test/build.test.js`](../test/build.test.js): Node test suite for build output and generated service worker behavior
 
 ## Runtime implementation details
@@ -109,6 +113,28 @@ Current default-enabled transforms, in registry order:
 - whitespace cleanup for plain text
 - sentence-case conversion for all-caps plain text
 
+### `src/resolver.js`
+
+The client for the optional link resolver, a service the user runs and pastes into settings. The resolver's own repository holds the service; the contract is version 1 of its manifest and resolve responses, and the fixtures under [`../contract/`](../contract) are the shared reference. Condensed, the client consumes:
+
+- the manifest, `GET <endpoint>`: `{ "service": "cleanmylink-resolver", "version": 1, "features": [...], "hosts": [...] }`. The client reads `service`, `version`, `features`, and `hosts`
+- a resolve, `GET <endpoint>&url=<encoded>`: `{ "version": 1, "url": "https://…", "expanded": true, "hops": [...], "meta": { "title", "description", "siteName", "canonical" } }`. The client reads `url`, `expanded`, and `meta` and ignores `hops` and unknown fields
+- every non-`200` status and every thrown `fetch` is one outcome: no result
+
+`resolver.js` is a pure module with no DOM access, like `transforms.js`. It exports:
+
+- `createResolver({ fetch, settings, now })`: `settings` is a `{ endpoint, manifest }` record or a function returning the current one, which is how `app.js` lets the client see a refreshed manifest without being rebuilt. `now` defaults to `Date.now`
+  - `isConfigured()`: the endpoint parses as `http` or `https`
+  - `isListedHost(url)`: `url.hostname`, lower-cased, equals an entry of `manifest.hosts`. Exact only: no subdomains, no suffixes, no paths, which is what version 1 of the manifest promises
+  - `fetchManifest(endpoint, { signal, timeoutMs = 5000 })`: resolves to `{ fetchedAt, hosts, features }`, the stored manifest shape, or throws a `ResolverError` whose `kind` is `network` for a thrown `fetch`, a timeout, or an aborted signal; `unauthorized` for a `401`; and `invalid` for any other status, a non-JSON body, a wrong `service`, or a `version` other than the integer `1`. `hosts` and `features` default to `[]` when missing or not arrays of strings
+  - `resolve(url, { signal, timeoutMs = 10000 })`: resolves to the normalised response or `null` and never throws. It builds the request with `new URL(endpoint)` and `searchParams.set("url", href)`, so the token stays wherever the user put it and nothing else is added
+- `normalizeMeta(value)`: the normaliser history reuses. Each field must be a string; whitespace is collapsed, C0 and C1 control characters are stripped, the result is trimmed and capped by code point at 300 for `title`, 1000 for `description`, 100 for `siteName`, and 2048 for `canonical`, which must also parse as `http` or `https`. Empty fields are dropped; a `meta` that is not an object or keeps no field becomes `null`
+- `normalizeManifest(value)`, `normalizeResolveResponse(value)`, `isHostListed(url, hosts)`, `cleanMetaText(value, cap)`, `parseHttpUrl(value)`, `metaFieldCaps`, `resolverServiceName`, `resolverContractVersion`, `manifestTimeoutMs`, `resolveTimeoutMs`, and `ResolverError`
+
+Requests are `GET` with no custom headers, `credentials: "omit"`, `cache: "no-store"`, and `redirect: "error"`, so they stay CORS simple requests with no preflight. Timeouts come from `AbortSignal.timeout`; a caller's signal is combined with it through `AbortSignal.any` where available, and through an `AbortController` otherwise. `response.url` is returned as the parsed `href`; a response whose `url` is missing, not a string, or not `http(s)` is discarded whole, and `expanded` is coerced to boolean.
+
+The fixtures in `contract/` are `{ name, note, request: { url }, upstream: [...], response: { status, body } }`. `request.url` is `null` for the manifest; `request.token` and `request.method` appear only on the error cases that need them; `delayMs` on an upstream entry is for the fake upstream. The client reads `request` and `response` only. There are 18: the manifest, a listed host with a plain 301 chain, a listed host answering with a meta refresh, a listed host the resolver cannot expand, an unlisted host with meta only, a non-HTML destination, a chain over the hop limit, a hop into a private address, a `javascript:` `Location`, one fixture per error status (400, 401, 405, 413, 429, 502, 504, with 403 being the private-address case), a page with an ISO-8859-1 `<meta charset>`, and a page whose `<head>` is cut by the 64 KB cap. `test/resolver.test.js` serves them through a fake `fetch` keyed on the `url` parameter, which is also the shape of thread B's fake resolver.
+
 ### `src/diff.js`
 
 `diff.js` is a pure ESM module with no DOM access. It exports:
@@ -128,6 +154,8 @@ The app object is organized with grouped concerns:
 - `elements`
 - `state`
 - `storage`
+- `resolver`: the resolver client from `src/resolver.js`, reading `state.resolverSettings` live
+- `resolving`: loads the resolver settings and refreshes the manifest on start
 - `history`
 - `sharing`
 - `layout`
@@ -167,11 +195,20 @@ History handling:
 - Saving the same cleaned URL again moves it to the front instead of creating duplicates.
 - Only valid HTTP(S) URLs are saved.
 
+History `meta`:
+
+- An entry is `{ url, timestamp }` with an optional `meta` object of optional strings `title`, `description`, `siteName`, and `canonical`, the resolver's meta fields. There is no version field; entries without `meta` load as before and need no migration
+- `history.normalizeEntry()` rebuilds every loaded entry as `{ url, timestamp }` plus `meta` when `normalizeMeta()` from `src/resolver.js` keeps at least one field. The caps and cleaning are the resolver's own, run again because stored history is untrusted: a bad field is dropped, an unknown field is dropped, a non-object `meta` is dropped whole, and the entry survives. The pruning write-back still keys on the entry count only, so a cleaned `meta` is persisted on the next save
+- `history.save(url, meta = null)` de-duplicates by URL as before. The new entry carries the normalised `meta` when the clean brought one, else the `meta` the previous entry with that URL had, so a re-clean never loses a title
+- `history.attachMeta(url, meta)` is for a resolver answer that arrives after the entry was saved: it finds the entry with that URL in `state.historyEntries`, replaces its `meta` whole, writes through `history.persist()`, and returns `true`. It returns `false`, writing nothing, when the entry is gone, de-duplicated away or pruned, or when nothing in the answer survives normalisation. It does not render; the caller re-renders through `ui.renderHistory()` with no `newUrl`, which animates nothing and keeps the order. Nothing calls it yet; the cleaning flow that will is thread B of the resolver plan
+- `canonical` is stored and not applied, because too many sites point it at their homepage
+
 Rendering and safety:
 
 - History items are built with `createElement` and `textContent`.
 - User-controlled content is never interpolated with `innerHTML`.
 - History items remain external links rendered with `target="_blank"` and `rel="noopener noreferrer"`.
+- When `entry.meta.title` exists, the item gets the `has-title` class and the link's children are `.history-title`, then `.history-url` beneath it, then `.history-meta`; the link's `aria-label` is the title, so its accessible name is the title while the URL stays visible to show where the title points. Without a title the item renders exactly as before: `.history-url`, `.history-meta`, no `aria-label`. Only `title` is shown; `description`, `siteName`, and `canonical` are stored for later
 - When the Web Share API is available for a saved entry, tapping that saved item shares entry-derived data instead of opening a new tab.
 - The current share payload is URL-only, built from the saved entry as `{ url: entry.url }`, so future entry metadata can enrich the share data without changing the history rendering flow.
 - User-cancelled shares are ignored; unexpected share errors are logged without changing the app status.
@@ -250,12 +287,34 @@ Settings behavior:
 - Malformed settings storage falls back to default-enabled domain rules.
 - Missing transform IDs fall back to each transform's `defaultEnabled` value.
 
+Link resolver field:
+
+- A `Link resolver` section sits below the toggles in `settings.html`: an `h2`, the help text `Optional. Paste the address of a resolver you run. It receives every link you clean, expands short links, and adds titles to your history. The address, including its token, is saved on this device.`, one input, and a `role="status"` line of its own, `#settings-resolver-status`. The existing `#settings-status` keeps reporting storage failures
+- The input is `type="url"`, `inputmode="url"`, `autocapitalize="off"`, `autocomplete="off"`, `spellcheck="false"`, placeholder `https://`, labelled by the heading and described by the help text. It is the first text input in the app, so the keyboard check on the iPhone is a listed gap. It starts disabled and `ui.setLoading()` enables it with the toggles, and `ui.applyDraft()` fills it with the saved endpoint
+- The form carries `novalidate`. Without it the browser's own bubble for `type="url"` fires on submit and preempts the status line; the controller does all the checking
+- `input` events keep `state.draftEndpoint` and clear the resolver status. `ui.hasChanges()` is true when the toggles differ or `resolverEndpointsEqual(draftEndpoint, savedResolver.endpoint)` is false, and `ui.syncSaveLabel()` switches between `Confirm and go back to cleaning` and `Save changes and go back to cleaning` on it, or shows `Checking the resolver...` while `state.isCheckingResolver` is set
+- `actions.save()` runs on submit: the site-rule write as before, and on its failure the storage message and no navigation. Then, only when the trimmed field differs from the saved endpoint, `resolverSettings.save(endpoint)`:
+  - empty: `writeResolverSettings({ endpoint: null, manifest: null })`, no network
+  - not accepted by `parseResolverEndpoint()`, which takes `https:` anywhere and `http:` only on `localhost`, `127.0.0.1`, and `[::1]`: the status `That address is not a Clean My Link resolver.`, no request
+  - otherwise `ui.setCheckingResolver(true)` disables the save button and sets the checking label, leaving the field enabled so the keyboard does not close under the user, and `app.resolver.fetchManifest(endpoint)` runs with its 5 second timeout. A `ResolverError` maps `network` to `Could not reach the resolver.`, `unauthorized` to `The resolver rejected the token.`, and everything else to `That address is not a Clean My Link resolver.`; the previous value stays saved, the field keeps the attempt, the button is enabled again, and the page stays
+  - on success `writeResolverSettings({ endpoint, manifest })` stores the trimmed endpoint with the `{ fetchedAt, hosts, features }` the client returned; a write failure shows the storage message and stays
+- Only after every write succeeded does the page navigate to `/`. A submit during the check is ignored
+- `createSettingsApp()` takes `fetchObject`, defaulting to `globalThis.fetch`, `now`, and an optional `resolver` client, so the tests inject a fake `fetch` and a fixed clock
+
 Settings storage:
 
 - Storage key: `clean-my-link-transform-settings`
 - Stored shape: `{ version: 1, enabledTransforms: { [transformId]: boolean } }`
 - Only site-rule transform IDs are serialized; any global cleanup IDs are ignored by normalization.
 - Settings use the same IndexedDB key/value store, copy-and-keep localStorage migration, and localStorage fallback path as history.
+
+Resolver storage:
+
+- Storage key: `clean-my-link-resolver`
+- Stored shape: `{ version: 1, endpoint, manifest }` with `manifest` as `{ fetchedAt, hosts, features }`. `endpoint` is `null` when no resolver is set, and `manifest` is then `null` too. The endpoint carries its token and sits in IndexedDB in plain text, as history does; the help text says so
+- `src/storage.js` exposes `readResolverSettings()` and `writeResolverSettings(settings)` on both adapters, through the same migration and fallback paths as the other keys. Reads return the normalised record without the version
+- Normalisation on read, in `normalizeResolverSettings()` in `src/settings-storage.js`: the endpoint must pass `parseResolverEndpoint()` or the whole record falls back to `{ endpoint: null, manifest: null }`; the endpoint is trimmed; `hosts` and `features` must be arrays of strings, else `[]`; `fetchedAt` must be a finite number, else `0`; a missing or malformed manifest becomes `{ fetchedAt: 0, hosts: [], features: [] }`. `resolverEndpointsEqual()` compares two endpoint strings after trimming, with `null` and an empty field equal, and is what the settings page uses for the save label
+- The IndexedDB adapter's `readRaw(key)` used to hardcode two keys in its branch for when the database cannot open, history or settings. It now returns the fallback storage's raw string for whatever key it was given, and every caller parses its own string, so the third key needed no third branch and a fourth would need none either. When neither IndexedDB nor a fallback storage exists, every key reads as its default instead of throwing
 
 Localhost development helper:
 
@@ -267,6 +326,8 @@ Localhost development helper:
 ### `index.html` and `settings.html`
 
 The main page heading is a visually hidden `h1` that always reads `Clean My Link`. Below the status, `.clean-stage` with `data-state="idle"` and `data-mode="paste"` holds a hidden `output` element with `aria-hidden="true"` for the transformation display, then the paste target: `<button id="clean-button" class="paste-target clean-button" type="button">` with the `.clean-button-label` span reading `Click to paste a link here` and the spinner markup. The output comes first in the DOM so the row reads text then button in the Copy state, which matches the visual order and the tab order. There is no form, no label, and no text field, so nothing on the page can open the on-screen keyboard. The settings link sits after `main` in the DOM, so the tab order is the target, the credit link, history links, then settings; it is `position: fixed`, so its place on screen does not change. The status line is `<p id="status-message" class="status-message" role="status">`; `role="status"` gives it polite, atomic live-region semantics, so `ui.setStatus()` only needs to replace `textContent`. The status keeps the former heading's visual style through `.status-message`, including an explicit `font-weight: 700`, because the headline font ships only in weight 400 and the browser synthesizes the bold. `.visually-hidden` is the shared utility for off-screen text.
+
+The settings form carries `novalidate` and holds, after the toggle list, a `section.settings-resolver` labelled by its `h2`, with the help paragraph, the `#settings-resolver-endpoint` input, and the `#settings-resolver-status` line, then the existing `#settings-status` and the save row.
 
 Each HTML entry keeps a small `<head>` containing an `<!-- app-head -->` marker. During the Vite HTML transform, `vite.config.mjs` injects generated head tags from `site.config.mjs`.
 
@@ -316,6 +377,8 @@ The CSS matches the current product direction:
 - `.app-panel-hero.is-resizing` clips the panel's overflow while `ui.resizePanel()` eases its height; the class is only on during the easing
 - `.history-item` has no animation of its own. `.history-list.is-entering .history-item` keeps the 180 ms `fade-in` for the first render, and `.history-item.is-new` runs a 320 ms `history-enter-up` from 10px below, which `[data-layout="desktop"]` swaps for `history-enter-left` from 12px to the right, so a cleaned link arrives from the panel's side on both layouts and the older entries do not flicker
 - `.settings-panel[aria-busy="true"]` turns off the switch transitions and shows the progress cursor on the toggles while the saved settings are loading, so the switches take their saved states without sliding
+- `.settings-resolver` is a grid with the heading in the muted `h2` style, and `.settings-resolver-input` is the output box's look as a field: the dark field background, the `--line-strong` border, the copy font at `16px` so iOS does not zoom into it, the accent border with the shared focus ring on `:focus-visible`, and the progress cursor at reduced opacity while disabled. `.settings-status:empty` is `display: none`, so an empty status line takes no space
+- `.history-title` is the bold copy-font line the URL used to be, clamped to two lines with `line-clamp` and its `-webkit-` form; under `.history-item.has-title` the `.history-url` beneath it drops to the muted `0.9rem` weight-400 type. The stored title is not cut
 - `.app-panel-hero.is-dragover` highlights the panel border while a text drag is over it
 - one `.push-button` class carries the blue gradient, border, shadow, pressed, hover, focus-visible, and disabled-cursor rules for the control in its `copy` and update modes, the settings link, and the settings save button. `.clean-button` only adds its size and typography, `.settings-link` and `.settings-save-button` only add the square icon sizing and their own positioning or disabled opacity
 - `touch-action: manipulation` is declared once on `html`; descendants inherit the effective value, so no other selector repeats it
@@ -388,6 +451,7 @@ Current security-relevant measures in the codebase:
 - CSP disallows remote scripts, objects, and forms
 - the HTML CSP meta tag is generated from `site.config.mjs`, and `test/build.test.js` asserts the Netlify response header matches the same policy string
 - the service worker only writes successful same-origin GET responses into cache
+- the resolver endpoint, token included, is stored in plain text in IndexedDB like history; the settings help text says so. Resolver requests carry no credentials and no custom headers, and a response is used only after its `url` parsed as `http(s)` and its `meta` went through the same caps and cleaning that loaded history gets. The page's `connect-src 'self'` has not changed yet; the widening to `https:` that lets the browser reach a resolver belongs to thread B of the resolver plan, so today the settings check would be blocked by the CSP in the built app
 
 ## Validation status and gaps
 
@@ -396,7 +460,10 @@ Current automated coverage:
 - transform behavior in [`../test/transforms.test.js`](../test/transforms.test.js)
 - tokenizer and token diff behavior in [`../test/diff.test.js`](../test/diff.test.js)
 - settings storage, domain-only settings behavior, and transform-setting default normalization in [`../test/storage.test.js`](../test/storage.test.js)
-- settings page controller behavior, including settings-read fallback and loading-state clearing, in [`../test/settings.test.js`](../test/settings.test.js)
+- resolver settings normalisation, the endpoint rules, the manifest defaults, and the key-agnostic fallback read in [`../test/storage.test.js`](../test/storage.test.js)
+- the resolver client over the contract fixtures, with the fixtures themselves checked for shape and lossless normalisation, in [`../test/resolver.test.js`](../test/resolver.test.js)
+- settings page controller behavior, including settings-read fallback, loading-state clearing, and the resolver field with its validation, messages, busy state, and writes, in [`../test/settings.test.js`](../test/settings.test.js)
+- history `meta` loading, de-duplication inheritance, late attachment, title rendering, the URL-only share payload, and the manifest refresh on start in [`../test/app.test.js`](../test/app.test.js)
 - import safety, startup history loading, malformed history fallback, history expiry pruning, history de-duplication, history limit enforcement, clipboard URL/text cleaning, unchanged-input status, unexpected clipboard failure handling, the transformation display with its transitionend and timeout endings, hold, cancellation, and reduced-motion branch, the refused write-back Copy fallback with the output selection, the paste target in idle and after a clean, the hint when `readText` is unavailable, document paste including whitespace-only pastes, drop sources, responsive history ordering, saved-link share/fallback behavior, PWA update button states, and the control in update mode for [`../src/app.js`](../src/app.js) in [`../test/app.test.js`](../test/app.test.js)
 - build output, generated service worker, generated HTML head metadata, and Netlify CSP alignment checks in [`../test/build.test.js`](../test/build.test.js)
 
@@ -442,11 +509,22 @@ When a local browser session is stuck on stale cached assets, run this in the de
 await window.resetAppCache()
 ```
 
+Clipboard spike, for the resolver plan's awaited clipboard write. `spike/clipboard-promise.html`, `spike/clipboard-promise.js`, and `spike/clipboard-promise.css` are a throwaway page with one button per write: `writeText` now, a `ClipboardItem` with a `Blob` now, and a `ClipboardItem` whose `text/plain` is a promise that settles after 2 s or 6 s, plus `readText` and a paste field to check what landed. It lists whether `ClipboardItem`, `clipboard.write`, and `ClipboardItem.supports` exist, and logs whether each write resolved or rejected and after how long. The directory is gitignored and outside `public/`, so it never enters `dist/` or the precached shell. The clipboard API needs a secure context, which a LAN address on the phone is not, so it is deployed to a preview alias; the Netlify CSP header applies there and forbids inline scripts and styles, which is why both are separate files:
+
+```bash
+npx netlify deploy --dir=spike --alias=spike --no-build
+```
+
+The page is then at `https://spike--cleanmylink-viewfromtheweb.netlify.app/clipboard-promise.html`. `--no-build` matters: Netlify CLI 27 runs the build command by default, which would be harmless but slow.
+
+Run on 2026-10-12 on an iPhone running iOS 27 in Safari, deploy `6acd48fbefde61e387c3ecd1`: `ClipboardItem` and `clipboard.write` exist, the 2 s and 6 s promise writes both resolved and landed on the clipboard, and locking the phone during the 6 s wait changed nothing. So Safari holds the write open until the promise settles, and thread B can build the single-write awaited path. The home-screen app and the desktop browsers are still to run; `tests.yaml` lists them.
+
 Deploy preview:
 
 ```bash
 npm run netlify:deploy
 ```
+
 
 Deploy production:
 

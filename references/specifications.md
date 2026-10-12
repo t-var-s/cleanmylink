@@ -9,6 +9,8 @@ The app is intentionally single-purpose:
 - one local recent-links list
 - no accounts, sync, or server-side state
 
+The only server that ever sees a link is a link resolver the user chooses in settings, typically one they run themselves. When one is set, it receives every link the user cleans, after the app's own offline cleaning.
+
 ## Primary user flow
 
 Default UI copy:
@@ -149,6 +151,7 @@ Example:
 - Duplicate URLs are de-duplicated so the newest clean wins.
 - History is capped at 100 entries.
 - Each item opens in a new tab with safe external-link attributes if a share API isn't available. The link is shared otherwise.
+- An entry may carry a page title from the link resolver. With a title the item shows the title, clamped to two lines, with the URL beneath it in smaller type; without one it shows the URL alone. A re-clean of the same URL keeps the title it already had. Sharing an entry shares only its URL.
 
 Ordering rules:
 
@@ -186,3 +189,18 @@ The app has a page where users can specify what URL transformations are on or of
 - Global cleanup rules, including tracking-parameter cleanup, always apply.
 - Settings changes are saved only when the user confirms from the settings page.
 - The settings save action returns the user to the main cleaning page.
+
+### Link resolver
+
+The app cleans links offline. Two things need a server: expanding short links with an opaque ID, such as `t.co` or `bit.ly`, and reading a page's title for the history list. A link resolver is an optional service the user runs and points the app at. Without one, nothing changes.
+
+The settings page has a `Link resolver` field below the domain transformations, with this help text: `Optional. Paste the address of a resolver you run. It receives every link you clean, expands short links, and adds titles to your history. The address, including its token, is saved on this device.`
+
+- The address is one URL, token included. It must be `https`; `http` is accepted only for an address on the same machine, for development.
+- Saving with the field changed checks the address by fetching the resolver's manifest. On success the address is saved and the user returns to the main page. On failure the previous address stays saved, the field keeps what was typed, the page stays, and a status line under the field shows one of:
+  - `Could not reach the resolver.` when the resolver did not answer
+  - `The resolver rejected the token.` when it refused the address's token
+  - `That address is not a Clean My Link resolver.` for any other answer, or for an address that is not acceptable
+- While the check runs the save button is disabled and its label reads `Checking the resolver...`.
+- Emptying the field and saving removes the resolver without any request.
+- The save label reads `Save changes and go back to cleaning` when either the toggles or the address differ from what is saved.

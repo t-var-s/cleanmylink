@@ -96,6 +96,50 @@ automated:
     command: npm test
     covers:
       - localStorage-compatible storage is used when IndexedDB cannot open
+      - the raw fallback read is key-agnostic, so history, domain settings, and resolver settings all read from localStorage when IndexedDB cannot open
+      - without IndexedDB or localStorage every key reads as its default
+
+  - id: resolver-storage
+    type: unit
+    file: test/storage.test.js
+    command: npm test
+    covers:
+      - "resolver settings round-trip through the localStorage adapter as { version: 1, endpoint, manifest } and read back without the version"
+      - writing the default clears the record to endpoint null and manifest null
+      - malformed records, a non-string endpoint, an empty endpoint, an ftp endpoint, and an http endpoint off this machine all fall back to unset
+      - https endpoints are accepted anywhere and http endpoints only on localhost, 127.0.0.1, and [::1]
+      - the endpoint is trimmed on normalisation and resolverEndpointsEqual treats an empty field and no endpoint as the same
+      - a missing or malformed manifest defaults to fetchedAt 0, hosts [], and features []; a non-finite fetchedAt becomes 0 and an array with a non-string becomes []
+      - the IndexedDB adapter persists resolver settings, migrates them from localStorage, and falls back to localStorage when it cannot open
+
+  - id: resolver-module
+    type: unit
+    file: test/resolver.test.js
+    command: npm test
+    covers:
+      - fetchManifest accepts the fixture manifest and returns fetchedAt from the injected clock with the hosts and features
+      - fetchManifest rejects a wrong service, a wrong or string version, non-JSON, a non-object body, and any status other than 200 or 401 as invalid
+      - fetchManifest maps 401 to unauthorized, a thrown fetch to network, a timeout to network, and an aborted caller signal to network
+      - malformed hosts and features in a manifest default to empty arrays
+      - isListedHost matches url.hostname exactly against the manifest hosts, case-insensitively, and never matches a subdomain, a longer domain, an unparsable string, or without a manifest
+      - isConfigured reads the live settings through the injected getter
+      - resolve builds the request with searchParams.set("url"), so only the url parameter is added to the endpoint, and sends GET with no headers, credentials omit, cache no-store, redirect error, and an AbortSignal
+      - resolve returns the normalised url, expanded, and meta, with meta null for a non-HTML destination
+      - resolve drops a response whose url is missing, non-string, or not http(s), and coerces expanded to boolean
+      - resolve caps title, description, siteName, and canonical by code point, collapses whitespace, strips control characters, drops non-string fields, drops a canonical that is not http(s), and drops a meta that is not an object or has no surviving field
+      - resolve returns null for every error fixture, a wrong token, a thrown fetch, a timeout, a non-JSON body, an unconfigured resolver, and an unparsable url, without calling fetch in the last two cases
+
+  - id: contract-fixtures
+    type: unit
+    file: test/resolver.test.js
+    command: npm test
+    covers:
+      - every file in contract/ parses, is named after its name field, and carries request, upstream, and response in the shared shape
+      - the manifest fixture has no url, seven fixtures answer 200, and ten cover every error status of the contract
+      - the manifest fixture normalises to its own hosts and features
+      - every 200 fixture carries version 1 and normalises to its own url, expanded, and meta without loss
+      - every error fixture carries a message and an error code whose status matches the contract table
+
 
   - id: transforms-disabled-tracking-params
     type: unit
@@ -469,7 +513,32 @@ automated:
       - returning to paste mode restores the target look, the label "Click to paste a link here", the idle state, and the default status
       - document pastes and drops are ignored in update mode
 
+  - id: history-meta
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - entries without meta load unchanged and need no migration
+      - on load every meta field is re-validated with the resolver caps, so a bad field is dropped, an unknown field is dropped, a non-object or array meta is dropped whole, and the entry survives
+      - saving the same URL again moves it to the front and inherits the old meta when the new clean has none
+      - a new meta on save replaces the old one, and a meta with no valid field leaves the entry without meta
+      - history.attachMeta attaches a late answer to the entry with that URL, replaces an existing meta, writes through, and returns false for an entry that is gone or an answer with nothing valid
+      - with a title the item carries has-title, the link's aria-label is the title, and the children are the title, the URL beneath it, and the saved time
+      - without a title the item renders the URL and the saved time as before, with no aria-label
+      - the share payload stays { url } for an entry that carries meta
+
+  - id: app-resolver-manifest-refresh
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - on start with a resolver set the app fetches the manifest with credentials omit, replaces the stored manifest, writes it through, and the live resolver client sees the new hosts
+      - a failed refresh keeps the cached manifest, writes nothing, logs nothing, and changes no status
+      - no resolver, and onLine false, both skip the refresh without a request
+      - an unreadable resolver settings record falls back to unset and is logged
+
   - id: settings-controller-domain-settings
+
     type: unit
     file: test/settings.test.js
     command: npm test
@@ -482,7 +551,26 @@ automated:
       - settings app reports storage write failures without navigating
       - settings app renders the toggles before the saved settings arrive, disabled and in the default states with the form aria-busy, then applies the saved states in place without a second render
 
+  - id: settings-resolver
+    type: unit
+    file: test/settings.test.js
+    command: npm test
+    covers:
+      - the resolver field is disabled while the settings load, then shows the saved endpoint
+      - the save label reads "Save changes and go back to cleaning" when the field differs from the saved endpoint after trimming, including when it is emptied, and "Confirm and go back to cleaning" otherwise
+      - an empty save clears the stored endpoint and manifest without a request and navigates
+      - an address that is not https, or http off this machine, shows "That address is not a Clean My Link resolver." without a request, keeps the attempt in the field, writes the toggles, and does not navigate
+      - an http endpoint on localhost is checked and saved
+      - a thrown fetch shows "Could not reach the resolver.", a 401 shows "The resolver rejected the token.", and a wrong service, wrong version, non-JSON body, or other status shows the third message; each keeps the previous value saved, the attempt in the field, and the page in place
+      - the resolver status clears when the field is edited again
+      - while the manifest is fetched the save button is disabled, the label reads "Checking the resolver...", the field stays enabled, and a second submit is ignored
+      - "success writes { endpoint, manifest: { fetchedAt, hosts, features } } with the trimmed endpoint after the site-rule write and navigates to /"
+      - a save with only toggle changes neither fetches nor writes the resolver record
+      - a resolver storage write failure reports "Settings could not be saved on this device." without navigating
+      - an unreadable resolver record falls back to unset, shows the load-failure status, and leaves the field empty
+
   - id: build-output-excludes-source-only-directories
+
     type: build
     file: test/build.test.js
     command: npm test
@@ -831,6 +919,26 @@ manual_verified:
       - one active service worker is registered for http://127.0.0.1:4173/
       - manifest.webmanifest responds with HTTP 200
 
+  - id: clipboard-promise-ios
+    type: browser
+    tool: manual Safari verification
+    verified_on: 2026-10-12
+    build: spike alias deploy 6acd48fbefde61e387c3ecd1
+    device: iPhone, iOS 27, Safari, spike--cleanmylink-viewfromtheweb.netlify.app
+    setup:
+      - deploy the spike with npx netlify deploy --dir=spike --alias=spike --no-build
+      - open /clipboard-promise.html on the iPhone
+    steps:
+      - read the Support list
+      - tap writeText now
+      - tap the 2 s promise button and wait without touching anything, then paste into the field
+      - tap the 6 s promise button and lock the phone during the wait, unlock, then paste into the field
+    expected:
+      - ClipboardItem and clipboard.write exist
+      - the 2 s and 6 s writes both resolve, and the pasted value matches the one the log named
+      - locking the phone during the 6 s wait does not make the write reject
+    observed: all green, including the 6 s write interrupted by the lock screen. The awaited single-write path of the cleaning flow is viable on iOS Safari
+
 known_failures:
   - id: ios-keyboard-gap
     observed_on: 2026-10-05
@@ -856,3 +964,7 @@ gaps:
   - clipboard permission-denied handling is still covered by manual browser verification rather than automated browser tests
   - service worker registration, update lifecycle, and offline cache reuse are still covered by manual browser verification rather than automated browser tests
   - the browser-* playwright-cli entries above were rewritten for the paste target on 2026-10-07 and have not been re-run against it; the unit tests and a 390x844 and 1280x800 screenshot pass of the idle, hold, Copy, and update states are what covers them today
+  - "clipboard spike, remaining browsers: spike/clipboard-promise.html, deployed with npx netlify deploy --dir=spike --alias=spike --no-build, still has to run on the iOS home-screen app, macOS Safari, Chrome, and Firefox: whether ClipboardItem exists, and whether a write whose text/plain promise settles after 2 s and after 6 s resolves and lands on the clipboard. See manual_verified clipboard-promise-ios for the iPhone result"
+  - "settings page with the keyboard open on the iPhone: the resolver field is the first text input in the app. Check the layout, the focus ring, and interactive-widget=resizes-content when the field is focused, and that Safari does not zoom into the 16px field"
+  - "settings page resolver field against a real resolver: the three error messages, the checking label, and the saved endpoint showing again after a return to settings. Until a server with an https endpoint exists, the only live check is thread B's fake resolver on http://localhost:8787"
+  - "history titles on a device: a titled entry clamped to two lines with the URL beneath it, on both layouts, once a resolver attaches meta. Until then only hand-written entries in IndexedDB show the rendering"
