@@ -1,7 +1,8 @@
 import * as sharedTransforms from "./transforms.js";
 import { createStorageAdapter } from "./storage.js";
-import { composeEnabledTransforms } from "./settings-storage.js";
+import { composeEnabledTransforms, getDefaultResolverSettings } from "./settings-storage.js";
 import { diffSegments } from "./diff.js";
+import { createResolver, normalizeMeta } from "./resolver.js";
 
 export function createApp({
   documentObject = globalThis.document,
@@ -10,7 +11,8 @@ export function createApp({
   storage,
   storageObject,
   locationObject = globalThis.location,
-  consoleObject = globalThis.console
+  consoleObject = globalThis.console,
+  fetchObject = globalThis.fetch
 } = {}) {
   if (!documentObject || !windowObject || !navigatorObject || !locationObject) {
     throw new Error("Clean My Link app requires browser globals or injected test doubles.");
@@ -76,18 +78,67 @@ export function createApp({
       historyEntries: [],
       historyRendered: false,
       panelAnimation: null,
-      enabledTransforms: sharedTransforms.defaultEnabledTransforms
+      enabledTransforms: sharedTransforms.defaultEnabledTransforms,
+      resolverSettings: getDefaultResolverSettings(),
+      manifestRefresh: null
     },
 
     transforms: sharedTransforms,
 
     storage: storageAdapter,
 
+    // The resolver client reads the live settings, so a manifest refresh is
+    // visible to it without rebuilding it.
+    resolver: createResolver({
+      fetch: (...args) => fetchObject(...args),
+      settings: () => app.state.resolverSettings
+    }),
+
+    resolving: {
+      async loadSettings() {
+        try {
+          app.state.resolverSettings = await app.storage.readResolverSettings();
+        } catch (error) {
+          app.state.resolverSettings = getDefaultResolverSettings();
+          consoleObject.error("Resolver settings storage read failed", error);
+        }
+      },
+
+      // Refetches the manifest in the background on app start, so the host
+      // list follows the resolver. A failed refresh keeps the cached
+      // manifest, and nothing is shown either way.
+      async refreshManifest() {
+        const { endpoint } = app.state.resolverSettings;
+        if (!endpoint || navigatorObject.onLine === false) {
+          return false;
+        }
+
+        let manifest;
+        try {
+          manifest = await app.resolver.fetchManifest(endpoint);
+        } catch {
+          return false;
+        }
+
+        app.state.resolverSettings = { endpoint, manifest };
+
+        try {
+          await app.storage.writeResolverSettings(app.state.resolverSettings);
+        } catch (error) {
+          consoleObject.error("Resolver settings storage write failed", error);
+        }
+
+        return true;
+      }
+    },
+
     history: {
       async load() {
         try {
           const rawEntries = await app.storage.readHistoryEntries();
-          const freshEntries = rawEntries.filter((entry) => app.history.isValidEntry(entry));
+          const freshEntries = rawEntries
+            .filter((entry) => app.history.isValidEntry(entry))
+            .map((entry) => app.history.normalizeEntry(entry));
 
           if (freshEntries.length !== rawEntries.length) {
             await app.storage.writeHistoryEntries(freshEntries);
@@ -100,23 +151,57 @@ export function createApp({
         }
       },
 
-      async save(url) {
+      // The same URL saved again moves to the front and keeps the meta it
+      // already had unless the new clean brings its own.
+      async save(url, meta = null) {
         if (!app.transforms.isSafeHttpUrl(url)) {
           return;
         }
 
+        const previous = app.state.historyEntries.find((entry) => entry.url === url);
         const entries = app.state.historyEntries.filter((entry) => entry.url !== url);
-        entries.unshift({
-          url,
-          timestamp: Date.now()
-        });
+        entries.unshift(
+          app.history.normalizeEntry({
+            url,
+            timestamp: Date.now(),
+            meta: normalizeMeta(meta) || previous?.meta
+          })
+        );
         app.state.historyEntries = entries.slice(0, app.config.historyLimit);
+        await app.history.persist();
+      },
 
+      // A resolver answer that arrives after the entry was saved. Returns
+      // false when the entry is gone, de-duplicated away or pruned, or when
+      // nothing in the answer survives normalisation; the caller re-renders.
+      async attachMeta(url, meta) {
+        const entry = app.state.historyEntries.find((candidate) => candidate.url === url);
+        const normalized = normalizeMeta(meta);
+
+        if (!entry || !normalized) {
+          return false;
+        }
+
+        entry.meta = normalized;
+        await app.history.persist();
+        return true;
+      },
+
+      async persist() {
         try {
           await app.storage.writeHistoryEntries(app.state.historyEntries);
         } catch (error) {
           consoleObject.error("History storage write failed", error);
         }
+      },
+
+      // Stored entries are untrusted: a bad meta field is dropped, a bad meta
+      // is dropped whole, and the entry survives with its url and timestamp.
+      normalizeEntry(entry) {
+        const meta = normalizeMeta(entry.meta);
+        return meta
+          ? { url: entry.url, timestamp: entry.timestamp, meta }
+          : { url: entry.url, timestamp: entry.timestamp };
       },
 
       isValidEntry(entry) {
@@ -400,6 +485,8 @@ export function createApp({
             });
           }
 
+          const title = entry.meta?.title;
+
           const urlText = documentObject.createElement("span");
           urlText.className = "history-url";
           urlText.textContent = entry.url;
@@ -408,7 +495,20 @@ export function createApp({
           metaText.className = "history-meta";
           metaText.textContent = `Saved ${app.history.relativeTime(entry.timestamp)}`;
 
-          link.append(urlText, metaText);
+          // With a title the item reads title, then the URL beneath it in the
+          // smaller type, so the user can see where a title points.
+          if (title) {
+            item.classList.toggle("has-title", true);
+            link.setAttribute("aria-label", title);
+
+            const titleText = documentObject.createElement("span");
+            titleText.className = "history-title";
+            titleText.textContent = title;
+            link.append(titleText, urlText, metaText);
+          } else {
+            link.append(urlText, metaText);
+          }
+
           item.append(link);
           app.elements.historyList.append(item);
         }
@@ -1059,10 +1159,14 @@ export function createApp({
         consoleObject.error("Transform settings storage read failed", error);
       }
 
+      await app.resolving.loadSettings();
+      app.state.manifestRefresh = app.resolving.refreshManifest();
+
       app.dev.installHelpers();
       app.events.bind();
       app.input.reset({ focusTarget: false });
       await app.pwa.register();
+
     }
   };
 

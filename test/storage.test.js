@@ -4,9 +4,15 @@ import assert from "node:assert/strict";
 import { createStorageAdapter, historyStorageKey } from "../src/storage.js";
 import {
   composeEnabledTransforms,
+  getDefaultResolverSettings,
   normalizeDomainTransformSettings,
+  normalizeResolverSettings,
+  parseResolverEndpoint,
+  resolverEndpointsEqual,
+  resolverSettingsStorageKey,
   transformSettingsStorageKey
 } from "../src/settings-storage.js";
+
 import { siteRules } from "../src/transforms.js";
 
 function createMemoryStorage() {
@@ -260,4 +266,168 @@ test("storage adapter falls back to local storage when indexeddb cannot open", a
 
   assert.equal(localStorage.getItem(historyStorageKey), JSON.stringify(entries));
   assert.deepEqual(await storage.readHistoryEntries(), entries);
+});
+
+test("resolver settings round-trip through the local storage adapter", async () => {
+  const memoryStorage = createMemoryStorage();
+  const storage = createStorageAdapter({ storageObject: memoryStorage });
+  const settings = {
+    endpoint: "https://resolver.example.net/?token=abc",
+    manifest: { fetchedAt: 1760140800000, hosts: ["t.co", "bit.ly"], features: ["redirects", "meta"] }
+  };
+
+  assert.deepEqual(await storage.readResolverSettings(), getDefaultResolverSettings());
+
+  await storage.writeResolverSettings(settings);
+
+  assert.deepEqual(JSON.parse(memoryStorage.getItem(resolverSettingsStorageKey)), {
+    version: 1,
+    ...settings
+  });
+  assert.deepEqual(await storage.readResolverSettings(), settings);
+
+  await storage.writeResolverSettings(getDefaultResolverSettings());
+
+  assert.deepEqual(JSON.parse(memoryStorage.getItem(resolverSettingsStorageKey)), {
+    version: 1,
+    endpoint: null,
+    manifest: null
+  });
+  assert.deepEqual(await storage.readResolverSettings(), getDefaultResolverSettings());
+});
+
+test("malformed resolver settings fall back to unset", async () => {
+  const memoryStorage = createMemoryStorage();
+  const storage = createStorageAdapter({ storageObject: memoryStorage });
+  const malformed = [
+    "{nope",
+    "[]",
+    "42",
+    JSON.stringify({ version: 1, endpoint: 42, manifest: null }),
+    JSON.stringify({ version: 1, endpoint: "", manifest: null }),
+    JSON.stringify({ version: 1, endpoint: "ftp://resolver.example.net/", manifest: null }),
+    JSON.stringify({ version: 1, endpoint: "http://resolver.example.net/?token=abc", manifest: null }),
+    JSON.stringify({ version: 1, endpoint: "not a url", manifest: { hosts: ["t.co"] } })
+  ];
+
+  for (const raw of malformed) {
+    memoryStorage.setItem(resolverSettingsStorageKey, raw);
+    assert.deepEqual(await storage.readResolverSettings(), getDefaultResolverSettings(), raw);
+  }
+});
+
+test("resolver endpoints accept https anywhere and http only on this machine", () => {
+  const accepted = [
+    "https://resolver.example.net/?token=abc",
+    "https://resolver.example.net",
+    "http://localhost:8787/?token=dev",
+    "http://127.0.0.1:8787/?token=dev",
+    "http://[::1]:8787/?token=dev",
+    "  https://resolver.example.net/?token=abc  "
+  ];
+  const rejected = [
+    "http://resolver.example.net/?token=abc",
+    "http://localhost.example.net/",
+    "http://10.0.0.1/",
+    "ftp://localhost/",
+    "resolver.example.net",
+    "",
+    "   ",
+    null,
+    42
+  ];
+
+  for (const value of accepted) {
+    assert.ok(parseResolverEndpoint(value) instanceof URL, String(value));
+  }
+
+  for (const value of rejected) {
+    assert.equal(parseResolverEndpoint(value), null, String(value));
+  }
+
+  assert.equal(
+    normalizeResolverSettings({ endpoint: " https://resolver.example.net/?token=abc " }).endpoint,
+    "https://resolver.example.net/?token=abc"
+  );
+  assert.equal(resolverEndpointsEqual(" https://a/ ", "https://a/"), true);
+  assert.equal(resolverEndpointsEqual("", null), true);
+  assert.equal(resolverEndpointsEqual(undefined, ""), true);
+  assert.equal(resolverEndpointsEqual("https://a/", "https://b/"), false);
+});
+
+test("resolver manifest fields default when missing or malformed", () => {
+  const endpoint = "https://resolver.example.net/?token=abc";
+  const emptyManifest = { fetchedAt: 0, hosts: [], features: [] };
+
+  assert.deepEqual(normalizeResolverSettings({ endpoint }), { endpoint, manifest: emptyManifest });
+  assert.deepEqual(normalizeResolverSettings({ endpoint, manifest: null }), { endpoint, manifest: emptyManifest });
+  assert.deepEqual(normalizeResolverSettings({ endpoint, manifest: "soon" }), { endpoint, manifest: emptyManifest });
+  assert.deepEqual(
+    normalizeResolverSettings({
+      endpoint,
+      manifest: { fetchedAt: "5", hosts: ["t.co", 42], features: "meta" }
+    }),
+    { endpoint, manifest: emptyManifest }
+  );
+  assert.deepEqual(
+    normalizeResolverSettings({
+      endpoint,
+      manifest: { fetchedAt: Number.POSITIVE_INFINITY, hosts: ["t.co"], features: ["meta"], extra: 1 }
+    }),
+    { endpoint, manifest: { fetchedAt: 0, hosts: ["t.co"], features: ["meta"] } }
+  );
+  assert.deepEqual(normalizeResolverSettings({ endpoint: null, manifest: { hosts: ["t.co"] } }), getDefaultResolverSettings());
+});
+
+test("indexeddb adapter persists, migrates, and falls back for resolver settings", async () => {
+  const settings = {
+    endpoint: "https://resolver.example.net/?token=abc",
+    manifest: { fetchedAt: 9, hosts: ["t.co"], features: ["meta"] }
+  };
+
+  const database = createFakeDatabase();
+  const storage = createStorageAdapter({ openDatabase: async () => database });
+  await storage.writeResolverSettings(settings);
+  assert.deepEqual(database.writes, [
+    { storeName: "keyval", key: resolverSettingsStorageKey, value: JSON.stringify({ version: 1, ...settings }) }
+  ]);
+  assert.deepEqual(await storage.readResolverSettings(), settings);
+
+  const localStorage = createMemoryStorage();
+  localStorage.setItem(resolverSettingsStorageKey, JSON.stringify({ version: 1, ...settings }));
+  const migratingDatabase = createFakeDatabase();
+  const migrating = createStorageAdapter({
+    openDatabase: async () => migratingDatabase,
+    fallbackStorageObject: localStorage
+  });
+  assert.deepEqual(await migrating.readResolverSettings(), settings);
+  assert.deepEqual(migratingDatabase.writes, [
+    { storeName: "keyval", key: resolverSettingsStorageKey, value: JSON.stringify({ version: 1, ...settings }) }
+  ]);
+
+  const fallbackStorage = createMemoryStorage();
+  const fallback = createStorageAdapter({
+    openDatabase: async () => {
+      throw new Error("indexeddb unavailable");
+    },
+    fallbackStorageObject: fallbackStorage
+  });
+  await fallback.writeResolverSettings(settings);
+  assert.deepEqual(JSON.parse(fallbackStorage.getItem(resolverSettingsStorageKey)), { version: 1, ...settings });
+  assert.deepEqual(await fallback.readResolverSettings(), settings);
+  fallbackStorage.setItem(transformSettingsStorageKey, "{nope");
+  assert.deepEqual(await fallback.readDomainTransformSettings(), normalizeDomainTransformSettings({}));
+});
+
+test("indexeddb adapter reads defaults when it cannot open and there is no local storage", async () => {
+  const storage = createStorageAdapter({
+    openDatabase: async () => {
+      throw new Error("indexeddb unavailable");
+    },
+    fallbackStorageObject: undefined
+  });
+
+  assert.deepEqual(await storage.readHistoryEntries(), []);
+  assert.deepEqual(await storage.readDomainTransformSettings(), normalizeDomainTransformSettings({}));
+  assert.deepEqual(await storage.readResolverSettings(), getDefaultResolverSettings());
 });

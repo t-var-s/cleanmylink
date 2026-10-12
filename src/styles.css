@@ -602,6 +602,30 @@ body {
   word-break: break-word;
 }
 
+/* A resolver title takes the URL's place, and the URL moves beneath it in
+   the smaller type. The title is clamped on screen; the stored value is
+   not cut. */
+.history-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-family: var(--font-copy);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.history-item.has-title .history-url {
+  margin-top: 0.3rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+
 .history-meta {
   display: block;
   margin-top: 0.38rem;
@@ -666,6 +690,7 @@ body {
 
 .settings-header h1,
 .settings-header h2,
+.settings-resolver h2,
 .settings-status {
   margin: 0;
 }
@@ -678,6 +703,7 @@ body {
 }
 
 .settings-header h2,
+.settings-resolver h2,
 .settings-description,
 .settings-status {
   color: var(--muted);
@@ -685,6 +711,50 @@ body {
   font-weight: 400;
   line-height: 1.45;
 }
+
+/* The resolver field is the only text input in the app. It shares the
+   output box's look; 16px keeps iOS from zooming into it. */
+.settings-resolver {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.settings-resolver-input {
+  width: 100%;
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: rgba(9, 15, 23, 0.86);
+  color: var(--text);
+  font-family: var(--font-copy);
+  font-size: 16px;
+  line-height: 1.4;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.settings-resolver-input::placeholder {
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.settings-resolver-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus);
+}
+
+.settings-resolver-input:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.settings-status:empty {
+  display: none;
+}
+
 
 .settings-list {
   display: grid;

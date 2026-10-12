@@ -201,13 +201,19 @@ function createHarness({
   innerWidth = 390,
   reducedMotion = false,
   navigatorOverrides = {},
-  storageOverrides = {}
+  storageOverrides = {},
+  resolverSettings = { endpoint: null, manifest: null },
+  fetch = async () => {
+    throw new TypeError("No network in tests");
+  }
 } = {}) {
   const documentObject = createAppDocument();
   const clock = createClock();
   const windowObject = createWindowObject({ innerWidth, clock, reducedMotion });
   const historyWrites = [];
   const clipboardWrites = [];
+  const resolverWrites = [];
+  const fetchCalls = [];
   const errors = [];
   const navigatorObject = {
     onLine: true,
@@ -237,6 +243,14 @@ function createHarness({
       return domainSettings;
     },
 
+    async readResolverSettings() {
+      return structuredClone(resolverSettings);
+    },
+
+    async writeResolverSettings(settings) {
+      resolverWrites.push(structuredClone(settings));
+    },
+
     ...storageOverrides
   };
 
@@ -252,6 +266,10 @@ function createHarness({
       error(...args) {
         errors.push(args);
       }
+    },
+    fetchObject(...args) {
+      fetchCalls.push(args);
+      return fetch(...args);
     }
   });
 
@@ -263,10 +281,20 @@ function createHarness({
     storage,
     historyWrites,
     clipboardWrites,
+    resolverWrites,
+    fetchCalls,
     errors,
     clock
   };
 }
+
+function jsonResponse(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" }
+  });
+}
+
 
 function createAppDocument() {
   const elements = {
@@ -392,6 +420,10 @@ test("app keeps saved links loading copy visible until history storage resolves"
 
       async readDomainTransformSettings() {
         return {};
+      },
+
+      async readResolverSettings() {
+        return { endpoint: null, manifest: null };
       }
     },
     consoleObject: {
@@ -1555,4 +1587,260 @@ test("app marks the first history render as entering and only the newest entry a
     list.children.map((item) => item.className),
     ["history-item", "history-item"]
   );
+});
+
+test("app loads history entries with and without meta and re-validates every meta field", async () => {
+  const now = Date.now();
+  const plainEntry = { url: "https://example.com/plain", timestamp: now - 1000 };
+  const titledEntry = {
+    url: "https://example.com/titled",
+    timestamp: now - 2000,
+    meta: {
+      title: "  A   titled\nlink\u0007 ",
+      description: "d".repeat(1200),
+      siteName: 42,
+      canonical: "not a url",
+      extra: "dropped"
+    }
+  };
+  const badMetaEntry = { url: "https://example.com/bad-meta", timestamp: now - 3000, meta: "title" };
+  const arrayMetaEntry = { url: "https://example.com/array-meta", timestamp: now - 4000, meta: ["t"] };
+  const emptyMetaEntry = { url: "https://example.com/empty-meta", timestamp: now - 5000, meta: { title: "" } };
+  const { app, historyWrites } = createHarness({
+    historyEntries: [plainEntry, titledEntry, badMetaEntry, arrayMetaEntry, emptyMetaEntry]
+  });
+
+  await app.init();
+
+  assert.deepEqual(app.state.historyEntries, [
+    plainEntry,
+    {
+      url: "https://example.com/titled",
+      timestamp: now - 2000,
+      meta: {
+        title: "A titled link",
+        description: "d".repeat(1000)
+      }
+    },
+    { url: "https://example.com/bad-meta", timestamp: now - 3000 },
+    { url: "https://example.com/array-meta", timestamp: now - 4000 },
+    { url: "https://example.com/empty-meta", timestamp: now - 5000 }
+  ]);
+  assert.deepEqual(historyWrites, []);
+});
+
+test("app de-duplication inherits meta and a new meta replaces it", async () => {
+  const { app, historyWrites } = createHarness();
+  const meta = { title: "First title", canonical: "https://example.com/canonical" };
+  app.state.historyEntries = [
+    { url: "https://example.com/other", timestamp: Date.now() - 2000 },
+    { url: "https://example.com/path", timestamp: Date.now() - 1000, meta }
+  ];
+
+  await app.history.save("https://example.com/path");
+
+  assert.deepEqual(
+    app.state.historyEntries.map((entry) => entry.url),
+    ["https://example.com/path", "https://example.com/other"]
+  );
+  assert.deepEqual(app.state.historyEntries[0].meta, meta);
+
+  await app.history.save("https://example.com/path", { title: "Second title", siteName: "" });
+
+  assert.deepEqual(app.state.historyEntries[0].meta, { title: "Second title" });
+  assert.equal(app.state.historyEntries.length, 2);
+
+  await app.history.save("https://example.com/fresh", { title: 42 });
+
+  assert.equal("meta" in app.state.historyEntries[0], false);
+  assert.equal(historyWrites.length, 3);
+  assert.deepEqual(historyWrites[2], app.state.historyEntries);
+});
+
+test("app attaches a late meta to the matching history entry and drops the rest", async () => {
+  const { app, historyWrites } = createHarness();
+  app.state.historyEntries = [
+    { url: "https://example.com/a", timestamp: Date.now() },
+    { url: "https://example.com/b", timestamp: Date.now() - 1000, meta: { title: "Old b" } }
+  ];
+
+  assert.equal(await app.history.attachMeta("https://example.com/a", { title: "Title a", description: "" }), true);
+  assert.deepEqual(app.state.historyEntries[0].meta, { title: "Title a" });
+
+  assert.equal(await app.history.attachMeta("https://example.com/b", { siteName: "Site b" }), true);
+  assert.deepEqual(app.state.historyEntries[1].meta, { siteName: "Site b" });
+
+  assert.equal(await app.history.attachMeta("https://example.com/pruned", { title: "Nobody" }), false);
+  assert.equal(await app.history.attachMeta("https://example.com/a", { title: 42 }), false);
+  assert.equal(await app.history.attachMeta("https://example.com/a", null), false);
+  assert.deepEqual(app.state.historyEntries[0].meta, { title: "Title a" });
+  assert.equal(historyWrites.length, 2);
+  assert.deepEqual(historyWrites[1], app.state.historyEntries);
+});
+
+test("app renders a title with the URL beneath it and the URL alone without one", async () => {
+  const titled = {
+    url: "https://example.com/titled",
+    timestamp: Date.now(),
+    meta: { title: "A titled link", description: "ignored on screen" }
+  };
+  const plain = { url: "https://example.com/plain", timestamp: Date.now() - 1000 };
+  const { app, documentObject } = createHarness({
+    historyEntries: [titled, plain],
+    innerWidth: 1280
+  });
+
+  await app.init();
+
+  const [titledItem, plainItem] = documentObject.querySelector("#history-list").children;
+  const titledLink = titledItem.children[0];
+  const plainLink = plainItem.children[0];
+
+  assert.equal(titledItem.classes.has("has-title"), true);
+  assert.equal(titledLink.href, titled.url);
+  assert.equal(titledLink.attributes.get("aria-label"), "A titled link");
+  assert.deepEqual(
+    titledLink.children.map((child) => [child.className, child.textContent]),
+    [
+      ["history-title", "A titled link"],
+      ["history-url", titled.url],
+      ["history-meta", "Saved 1 min ago"]
+    ]
+  );
+
+  assert.equal(plainItem.classes.has("has-title"), false);
+  assert.equal(plainLink.attributes.has("aria-label"), false);
+  assert.deepEqual(
+    plainLink.children.map((child) => [child.className, child.textContent]),
+    [
+      ["history-url", plain.url],
+      ["history-meta", "Saved 1 min ago"]
+    ]
+  );
+
+  app.state.historyEntries[1].meta = { description: "no title" };
+  app.ui.renderHistory();
+  const relinked = documentObject.querySelector("#history-list").children[1].children[0];
+  assert.deepEqual(
+    relinked.children.map((child) => child.className),
+    ["history-url", "history-meta"]
+  );
+});
+
+test("app shares only the URL of a history entry that carries meta", async () => {
+  const entry = {
+    url: "https://example.com/shared-with-title",
+    timestamp: Date.now(),
+    meta: { title: "Shared title", description: "Shared description" }
+  };
+  const shareCalls = [];
+  const canShareCalls = [];
+  const { app, documentObject } = createHarness({
+    historyEntries: [entry],
+    navigatorOverrides: {
+      canShare(data) {
+        canShareCalls.push(data);
+        return true;
+      },
+
+      async share(data) {
+        shareCalls.push(data);
+      }
+    }
+  });
+
+  await app.init();
+  const link = documentObject.querySelector("#history-list").children[0].children[0];
+  await link.dispatchEvent({
+    type: "click",
+    preventDefault() {}
+  });
+
+  assert.deepEqual(app.sharing.buildShareData(app.state.historyEntries[0]), { url: entry.url });
+  assert.deepEqual(canShareCalls, [{ url: entry.url }]);
+  assert.deepEqual(shareCalls, [{ url: entry.url }]);
+});
+
+test("app refreshes the resolver manifest on start and writes it through", async () => {
+  const endpoint = "https://resolver.example.net/?token=abc";
+  const { app, fetchCalls, resolverWrites, errors } = createHarness({
+    resolverSettings: { endpoint, manifest: { fetchedAt: 1, hosts: ["t.co"], features: ["meta"] } },
+    fetch: async () =>
+      jsonResponse(200, {
+        service: "cleanmylink-resolver",
+        version: 1,
+        features: ["redirects", "meta"],
+        hosts: ["t.co", "bit.ly"]
+      })
+  });
+
+  await app.init();
+  assert.equal(await app.state.manifestRefresh, true);
+
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0][0], endpoint);
+  assert.equal(fetchCalls[0][1].credentials, "omit");
+  assert.equal(app.state.resolverSettings.endpoint, endpoint);
+  assert.deepEqual(app.state.resolverSettings.manifest.hosts, ["t.co", "bit.ly"]);
+  assert.ok(app.state.resolverSettings.manifest.fetchedAt > 1);
+  assert.deepEqual(resolverWrites, [app.state.resolverSettings]);
+  assert.equal(app.resolver.isConfigured(), true);
+  assert.equal(app.resolver.isListedHost("https://bit.ly/3abc"), true);
+  assert.deepEqual(errors, []);
+});
+
+test("app keeps the cached manifest when the refresh fails and shows nothing", async () => {
+  const endpoint = "https://resolver.example.net/?token=abc";
+  const cached = { endpoint, manifest: { fetchedAt: 1, hosts: ["t.co"], features: ["meta"] } };
+  const { app, resolverWrites, errors, documentObject } = createHarness({
+    resolverSettings: cached,
+    fetch: async () => jsonResponse(401, { error: "bad-token", message: "token missing or wrong" })
+  });
+
+  await app.init();
+  assert.equal(await app.state.manifestRefresh, false);
+
+  assert.deepEqual(app.state.resolverSettings, cached);
+  assert.deepEqual(resolverWrites, []);
+  assert.deepEqual(errors, []);
+  assert.equal(documentObject.querySelector("#status-message").textContent, "");
+  assert.equal(app.resolver.isListedHost("https://t.co/x"), true);
+
+});
+
+test("app skips the manifest refresh without a resolver or while offline", async () => {
+  const unset = createHarness();
+  await unset.app.init();
+  assert.equal(await unset.app.state.manifestRefresh, false);
+  assert.deepEqual(unset.fetchCalls, []);
+  assert.equal(unset.app.resolver.isConfigured(), false);
+
+  const offline = createHarness({
+    resolverSettings: {
+      endpoint: "https://resolver.example.net/?token=abc",
+      manifest: { fetchedAt: 1, hosts: ["t.co"], features: ["meta"] }
+    },
+    navigatorOverrides: { onLine: false }
+  });
+  await offline.app.init();
+  assert.equal(await offline.app.state.manifestRefresh, false);
+  assert.deepEqual(offline.fetchCalls, []);
+  assert.deepEqual(offline.app.state.resolverSettings.manifest.hosts, ["t.co"]);
+});
+
+test("app falls back to an unset resolver when its settings cannot be read", async () => {
+  const { app, errors, fetchCalls } = createHarness({
+    storageOverrides: {
+      async readResolverSettings() {
+        throw new Error("storage unavailable");
+      }
+    }
+  });
+
+  await app.init();
+  await app.state.manifestRefresh;
+
+  assert.deepEqual(app.state.resolverSettings, { endpoint: null, manifest: null });
+  assert.deepEqual(fetchCalls, []);
+  assert.equal(errors.length, 1);
 });

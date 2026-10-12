@@ -2,7 +2,11 @@ import { openDB } from "idb";
 
 import {
   getDefaultDomainTransformSettings,
+  getDefaultResolverSettings,
   normalizeDomainTransformSettings,
+  normalizeResolverSettings,
+  resolverSettingsStorageKey,
+  toStoredResolverSettings,
   toStoredTransformSettings,
   transformSettingsStorageKey
 } from "./settings-storage.js";
@@ -29,6 +33,18 @@ function parseDomainTransformSettings(rawSettings) {
   }
 }
 
+function parseResolverSettings(rawSettings) {
+  if (!rawSettings) {
+    return getDefaultResolverSettings();
+  }
+
+  try {
+    return normalizeResolverSettings(JSON.parse(rawSettings));
+  } catch {
+    return getDefaultResolverSettings();
+  }
+}
+
 function openCleanMyLinkDatabase() {
   return openDB(databaseName, databaseVersion, {
     upgrade(database) {
@@ -50,7 +66,8 @@ function getGlobalLocalStorage() {
 export function createLocalStorageAdapter({
   storageObject = getGlobalLocalStorage(),
   historyKey = historyStorageKey,
-  settingsKey = transformSettingsStorageKey
+  settingsKey = transformSettingsStorageKey,
+  resolverKey = resolverSettingsStorageKey
 } = {}) {
   if (!storageObject) {
     throw new Error("Clean My Link storage requires an injected storage object.");
@@ -74,6 +91,17 @@ export function createLocalStorageAdapter({
         settingsKey,
         JSON.stringify(toStoredTransformSettings(domainSettings))
       );
+    },
+
+    async readResolverSettings() {
+      return parseResolverSettings(storageObject.getItem(resolverKey));
+    },
+
+    async writeResolverSettings(resolverSettings) {
+      storageObject.setItem(
+        resolverKey,
+        JSON.stringify(toStoredResolverSettings(resolverSettings))
+      );
     }
   };
 }
@@ -82,7 +110,8 @@ function createIndexedDbStorageAdapter({
   openDatabase,
   fallbackStorageObject,
   historyKey = historyStorageKey,
-  settingsKey = transformSettingsStorageKey
+  settingsKey = transformSettingsStorageKey,
+  resolverKey = resolverSettingsStorageKey
 } = {}) {
   let databasePromise;
   let fallbackAdapter;
@@ -96,7 +125,8 @@ function createIndexedDbStorageAdapter({
     fallbackAdapter ||= createLocalStorageAdapter({
       storageObject: fallbackStorageObject,
       historyKey,
-      settingsKey
+      settingsKey,
+      resolverKey
     });
     return fallbackAdapter;
   }
@@ -109,19 +139,16 @@ function createIndexedDbStorageAdapter({
     return fallbackStorageObject.getItem(key);
   }
 
+  // Reads the raw string for any key: IndexedDB first, then the local
+  // storage value, which is copied in when IndexedDB has none. Every caller
+  // parses the string itself, so this path knows nothing about the keys.
   async function readRaw(key) {
     let database;
 
     try {
       database = await getDatabase();
     } catch {
-      if (key === historyKey) {
-        return JSON.stringify(await getFallbackAdapter().readHistoryEntries());
-      }
-
-      return JSON.stringify(
-        toStoredTransformSettings(await getFallbackAdapter().readDomainTransformSettings())
-      );
+      return readFallbackRaw(key);
     }
 
     try {
@@ -177,6 +204,21 @@ function createIndexedDbStorageAdapter({
       } catch {
         await getFallbackAdapter().writeDomainTransformSettings(domainSettings);
       }
+    },
+
+    async readResolverSettings() {
+      return parseResolverSettings(await readRaw(resolverKey));
+    },
+
+    async writeResolverSettings(resolverSettings) {
+      const value = JSON.stringify(toStoredResolverSettings(resolverSettings));
+
+      try {
+        const database = await getDatabase();
+        await database.put(storeName, value, resolverKey);
+      } catch {
+        await getFallbackAdapter().writeResolverSettings(resolverSettings);
+      }
     }
   };
 }
@@ -187,14 +229,16 @@ export function createStorageAdapter(options = {}) {
     fallbackStorageObject = storageObject ?? getGlobalLocalStorage(),
     openDatabase = openCleanMyLinkDatabase,
     historyKey = historyStorageKey,
-    settingsKey = transformSettingsStorageKey
+    settingsKey = transformSettingsStorageKey,
+    resolverKey = resolverSettingsStorageKey
   } = options;
 
   if (storageObject !== undefined && !options.openDatabase) {
     return createLocalStorageAdapter({
       storageObject,
       historyKey,
-      settingsKey
+      settingsKey,
+      resolverKey
     });
   }
 
@@ -202,6 +246,8 @@ export function createStorageAdapter(options = {}) {
     openDatabase,
     fallbackStorageObject,
     historyKey,
-    settingsKey
+    settingsKey,
+    resolverKey
   });
+
 }
