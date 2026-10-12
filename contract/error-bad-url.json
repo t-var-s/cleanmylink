@@ -1,0 +1,15 @@
+{
+  "name": "error-bad-url",
+  "note": "The url parameter is present but not an absolute http or https URL.",
+  "request": {
+    "url": "not a url"
+  },
+  "upstream": [],
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "bad-url",
+      "message": "url must be an absolute http or https URL"
+    }
+  }
+}

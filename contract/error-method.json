@@ -1,0 +1,16 @@
+{
+  "name": "error-method",
+  "note": "Anything but GET, HEAD, and OPTIONS. The request's method field is for the fake upstream; the client only ever sends GET.",
+  "request": {
+    "url": "https://www.example.com/",
+    "method": "POST"
+  },
+  "upstream": [],
+  "response": {
+    "status": 405,
+    "body": {
+      "error": "method",
+      "message": "only GET, HEAD, and OPTIONS are allowed"
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "listed-not-expanded",
+  "note": "A listed host the resolver could not expand: the first hop is a final HTML page with no redirect and no refresh, such as a captcha. The request is echoed with expanded false, and the page's meta is still reported.",
+  "request": {
+    "url": "https://vt.tiktok.com/ZSabc123/"
+  },
+  "upstream": [
+    {
+      "url": "https://vt.tiktok.com/ZSabc123/",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Verify you are human</title></head><body><p>body</p></body></html>"
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "url": "https://vt.tiktok.com/ZSabc123/",
+      "expanded": false,
+      "hops": [
+        "https://vt.tiktok.com/ZSabc123/"
+      ],
+      "meta": {
+        "title": "Verify you are human"
+      }
+    }
+  }
+}

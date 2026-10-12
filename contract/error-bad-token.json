@@ -1,0 +1,16 @@
+{
+  "name": "error-bad-token",
+  "note": "The token in the endpoint is wrong. The request's token field is the one the fake upstream compares; it is not part of the shared request shape.",
+  "request": {
+    "url": "https://www.example.com/",
+    "token": "wrong"
+  },
+  "upstream": [],
+  "response": {
+    "status": 401,
+    "body": {
+      "error": "bad-token",
+      "message": "token missing or wrong"
+    }
+  }
+}

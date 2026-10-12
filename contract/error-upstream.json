@@ -1,0 +1,24 @@
+{
+  "name": "error-upstream",
+  "note": "The target answered with something unusable.",
+  "request": {
+    "url": "https://bit.ly/down"
+  },
+  "upstream": [
+    {
+      "url": "https://bit.ly/down",
+      "status": 503,
+      "headers": {
+        "content-type": "text/plain"
+      },
+      "body": "Service Unavailable"
+    }
+  ],
+  "response": {
+    "status": 502,
+    "body": {
+      "error": "upstream",
+      "message": "target answered 503"
+    }
+  }
+}

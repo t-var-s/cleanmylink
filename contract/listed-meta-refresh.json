@@ -1,0 +1,42 @@
+{
+  "name": "listed-meta-refresh",
+  "note": "A listed host that answers 200 with a meta refresh instead of a redirect, as t.co does for some user agents. The title comes from <title> with its entity decoded, and the canonical from og:url.",
+  "request": {
+    "url": "https://t.co/AbC123"
+  },
+  "upstream": [
+    {
+      "url": "https://t.co/AbC123",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>https://example.org/posts/9?utm_campaign=tw</title><meta http-equiv=\"refresh\" content=\"0;URL=https://example.org/posts/9?utm_campaign=tw\"></head><body><p>body</p></body></html>"
+    },
+    {
+      "url": "https://example.org/posts/9?utm_campaign=tw",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Post nine &amp; more</title><meta name=\"description\" content=\"The ninth post.\"><meta property=\"og:url\" content=\"https://example.org/posts/9\"></head><body><p>body</p></body></html>"
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "url": "https://example.org/posts/9?utm_campaign=tw",
+      "expanded": true,
+      "hops": [
+        "https://t.co/AbC123",
+        "https://example.org/posts/9?utm_campaign=tw"
+      ],
+      "meta": {
+        "title": "Post nine & more",
+        "description": "The ninth post.",
+        "canonical": "https://example.org/posts/9"
+      }
+    }
+  }
+}

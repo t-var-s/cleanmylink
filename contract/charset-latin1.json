@@ -1,0 +1,32 @@
+{
+  "name": "charset-latin1",
+  "note": "The Content-Type header carries no charset, so the charset comes from the <meta charset> in the read bytes. The fake upstream must serve the body encoded as ISO-8859-1 bytes, not UTF-8. Entities in the description are decoded.",
+  "request": {
+    "url": "https://www.example.com/cafe"
+  },
+  "upstream": [
+    {
+      "url": "https://www.example.com/cafe",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"iso-8859-1\"><title>Café crème brûlée</title><meta name=\"description\" content=\"Caf&eacute; &amp; cr&egrave;me\"></head><body><p>body</p></body></html>"
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "url": "https://www.example.com/cafe",
+      "expanded": false,
+      "hops": [
+        "https://www.example.com/cafe"
+      ],
+      "meta": {
+        "title": "Café crème brûlée",
+        "description": "Café & crème"
+      }
+    }
+  }
+}

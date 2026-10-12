@@ -1,0 +1,26 @@
+{
+  "name": "manifest",
+  "note": "GET <endpoint> with no url parameter. Doubles as the health check and as the token test when the user saves the endpoint.",
+  "request": {
+    "url": null
+  },
+  "upstream": [],
+  "response": {
+    "status": 200,
+    "body": {
+      "service": "cleanmylink-resolver",
+      "version": 1,
+      "features": [
+        "redirects",
+        "meta"
+      ],
+      "hosts": [
+        "t.co",
+        "bit.ly",
+        "vm.tiktok.com",
+        "vt.tiktok.com",
+        "xhslink.com"
+      ]
+    }
+  }
+}

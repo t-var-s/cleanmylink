@@ -1,0 +1,32 @@
+{
+  "name": "unlisted-meta-only",
+  "note": "An unlisted host: the request is echoed, expanded is false, hops may be empty, and only meta carries information.",
+  "request": {
+    "url": "https://www.example.com/article"
+  },
+  "upstream": [
+    {
+      "url": "https://www.example.com/article",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Fallback title</title><meta property=\"og:title\" content=\"An article about links\"><meta name=\"twitter:description\" content=\"How short links hide where they go.\"><meta property=\"og:site_name\" content=\"Example\"><link rel=\"canonical\" href=\"https://www.example.com/article\"></head><body><p>body</p></body></html>"
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "url": "https://www.example.com/article",
+      "expanded": false,
+      "hops": [],
+      "meta": {
+        "title": "An article about links",
+        "description": "How short links hide where they go.",
+        "siteName": "Example",
+        "canonical": "https://www.example.com/article"
+      }
+    }
+  }
+}

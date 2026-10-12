@@ -1,0 +1,28 @@
+{
+  "name": "non-html",
+  "note": "A destination that is not HTML: final, and the response carries no meta key at all.",
+  "request": {
+    "url": "https://www.example.com/report.pdf"
+  },
+  "upstream": [
+    {
+      "url": "https://www.example.com/report.pdf",
+      "status": 200,
+      "headers": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n%âãÏÓ\n1 0 obj\n<< /Type /Catalog >>\nendobj"
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "url": "https://www.example.com/report.pdf",
+      "expanded": false,
+      "hops": [
+        "https://www.example.com/report.pdf"
+      ]
+    }
+  }
+}

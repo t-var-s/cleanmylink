@@ -1,0 +1,64 @@
+{
+  "name": "hop-limit",
+  "note": "A chain longer than the hop limit of 5 answers 502 rather than guessing.",
+  "request": {
+    "url": "https://bit.ly/loop0"
+  },
+  "upstream": [
+    {
+      "url": "https://bit.ly/loop0",
+      "status": 301,
+      "headers": {
+        "location": "https://bit.ly/loop1"
+      },
+      "body": ""
+    },
+    {
+      "url": "https://bit.ly/loop1",
+      "status": 301,
+      "headers": {
+        "location": "https://bit.ly/loop2"
+      },
+      "body": ""
+    },
+    {
+      "url": "https://bit.ly/loop2",
+      "status": 301,
+      "headers": {
+        "location": "https://bit.ly/loop3"
+      },
+      "body": ""
+    },
+    {
+      "url": "https://bit.ly/loop3",
+      "status": 301,
+      "headers": {
+        "location": "https://bit.ly/loop4"
+      },
+      "body": ""
+    },
+    {
+      "url": "https://bit.ly/loop4",
+      "status": 301,
+      "headers": {
+        "location": "https://bit.ly/loop5"
+      },
+      "body": ""
+    },
+    {
+      "url": "https://bit.ly/loop5",
+      "status": 301,
+      "headers": {
+        "location": "https://bit.ly/loop6"
+      },
+      "body": ""
+    }
+  ],
+  "response": {
+    "status": 502,
+    "body": {
+      "error": "upstream",
+      "message": "redirect chain exceeded 5 hops"
+    }
+  }
+}

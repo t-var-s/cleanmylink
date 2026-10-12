@@ -1,0 +1,15 @@
+{
+  "name": "error-rate-limited",
+  "note": "Optional per-token rate limit.",
+  "request": {
+    "url": "https://www.example.com/rate-limited"
+  },
+  "upstream": [],
+  "response": {
+    "status": 429,
+    "body": {
+      "error": "rate-limited",
+      "message": "too many requests for this token"
+    }
+  }
+}

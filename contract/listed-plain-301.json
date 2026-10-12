@@ -1,0 +1,43 @@
+{
+  "name": "listed-plain-301",
+  "note": "A listed host that answers with a plain 301. The final URL is reported before any cleaning; the client strips utm_source itself. The relative canonical is resolved against the final URL.",
+  "request": {
+    "url": "https://bit.ly/3abc"
+  },
+  "upstream": [
+    {
+      "url": "https://bit.ly/3abc",
+      "status": 301,
+      "headers": {
+        "location": "https://www.example.com/article?utm_source=bitly&id=42"
+      },
+      "body": ""
+    },
+    {
+      "url": "https://www.example.com/article?utm_source=bitly&id=42",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Fallback title</title><meta property=\"og:title\" content=\"An article about links\"><meta property=\"og:description\" content=\"How short links hide where they go.\"><meta property=\"og:site_name\" content=\"Example\"><link rel=\"canonical\" href=\"/article\"></head><body><p>body</p></body></html>"
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "url": "https://www.example.com/article?utm_source=bitly&id=42",
+      "expanded": true,
+      "hops": [
+        "https://bit.ly/3abc",
+        "https://www.example.com/article?utm_source=bitly&id=42"
+      ],
+      "meta": {
+        "title": "An article about links",
+        "description": "How short links hide where they go.",
+        "siteName": "Example",
+        "canonical": "https://www.example.com/article"
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "javascript-location",
+  "note": "A Location header with a scheme other than http or https ends the chain with 502.",
+  "request": {
+    "url": "https://bit.ly/js"
+  },
+  "upstream": [
+    {
+      "url": "https://bit.ly/js",
+      "status": 301,
+      "headers": {
+        "location": "javascript:alert(1)"
+      },
+      "body": ""
+    }
+  ],
+  "response": {
+    "status": 502,
+    "body": {
+      "error": "upstream",
+      "message": "redirect to an unsupported scheme"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "error-timeout",
+  "note": "A hop that exceeds the per-hop limit. The upstream entry's delayMs tells the fake upstream how long to wait before answering; it is not part of the shared upstream shape.",
+  "request": {
+    "url": "https://bit.ly/slow"
+  },
+  "upstream": [
+    {
+      "url": "https://bit.ly/slow",
+      "status": 200,
+      "delayMs": 9000,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><title>Too late</title></head><body><p>body</p></body></html>"
+    }
+  ],
+  "response": {
+    "status": 504,
+    "body": {
+      "error": "timeout",
+      "message": "hop 1 exceeded 3000 ms"
+    }
+  }
+}
