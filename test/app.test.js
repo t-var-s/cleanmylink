@@ -170,6 +170,7 @@ function createWindowObject({
   reducedMotion = false
 } = {}) {
   const selection = createSelection();
+  const listeners = new Map();
 
   return {
     innerWidth,
@@ -177,7 +178,14 @@ function createWindowObject({
     getSelection() {
       return selection;
     },
-    addEventListener() {},
+    addEventListener(type, handler) {
+      listeners.set(type, [...(listeners.get(type) || []), handler]);
+    },
+    async dispatchEvent(event) {
+      for (const handler of listeners.get(event.type) || []) {
+        await handler(event);
+      }
+    },
     cancelAnimationFrame() {},
     requestAnimationFrame(callback) {
       callback();
@@ -201,6 +209,7 @@ function createHarness({
   innerWidth = 390,
   reducedMotion = false,
   navigatorOverrides = {},
+  windowOverrides = {},
   storageOverrides = {},
   resolverSettings = { endpoint: null, manifest: null },
   fetch = async () => {
@@ -209,7 +218,7 @@ function createHarness({
 } = {}) {
   const documentObject = createAppDocument();
   const clock = createClock();
-  const windowObject = createWindowObject({ innerWidth, clock, reducedMotion });
+  const windowObject = Object.assign(createWindowObject({ innerWidth, clock, reducedMotion }), windowOverrides);
   const historyWrites = [];
   const clipboardWrites = [];
   const resolverWrites = [];
@@ -1843,4 +1852,590 @@ test("app falls back to an unset resolver when its settings cannot be read", asy
   assert.deepEqual(app.state.resolverSettings, { endpoint: null, manifest: null });
   assert.deepEqual(fetchCalls, []);
   assert.equal(errors.length, 1);
+});
+
+// Resolver flow doubles. The fetch answers nothing until the test resolves a
+// call, and rejects it when its signal is aborted, like a browser fetch.
+function flush(times = 3) {
+  return (async () => {
+    for (let index = 0; index < times; index += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  })();
+}
+
+function createResolverFetch() {
+  const calls = [];
+
+  return {
+    calls,
+    fetch(input, init = {}) {
+      return new Promise((resolve, reject) => {
+        const call = {
+          url: String(input),
+          target: new URL(String(input)).searchParams.get("url"),
+          init,
+          answer(status, body) {
+            resolve(jsonResponse(status, body));
+          },
+          fail() {
+            reject(new TypeError("Failed to fetch"));
+          }
+        };
+        init.signal?.addEventListener("abort", () => {
+          reject(new DOMException("aborted", "AbortError"));
+        });
+        calls.push(call);
+      });
+    }
+  };
+}
+
+class FakeClipboardItem {
+  constructor(data) {
+    this.data = data;
+  }
+}
+
+// A clipboard with write() and ClipboardItem support. With supersede, a new
+// write rejects the one still pending, as WebKit documents.
+function createItemClipboard({ clipboardWrites, items, writeTextCalls = [], supersede = false, refuse = () => false } = {}) {
+  let pending = null;
+
+  function startWrite() {
+    if (supersede && pending) {
+      const supersededWrite = pending;
+      pending = null;
+      supersededWrite(new Error("A later write superseded this one."));
+    }
+  }
+
+  return {
+    async readText() {
+      return "";
+    },
+
+    async writeText(value) {
+      startWrite();
+      writeTextCalls.push(value);
+      if (refuse(value)) {
+        const error = new Error("Write permission denied.");
+        error.name = "NotAllowedError";
+        throw error;
+      }
+
+      clipboardWrites.push(value);
+    },
+
+    write(list) {
+      startWrite();
+      items.push(list[0]);
+
+      return new Promise((resolve, reject) => {
+        let done = false;
+        pending = (error) => {
+          done = true;
+          reject(error);
+        };
+        Promise.resolve(list[0].data["text/plain"])
+          .then((blob) => blob.text())
+          .then((text) => {
+            if (done) {
+              return;
+            }
+
+            done = true;
+            pending = null;
+
+            if (refuse(text)) {
+              const error = new Error("Write permission denied.");
+              error.name = "NotAllowedError";
+              reject(error);
+              return;
+            }
+
+            clipboardWrites.push(text);
+            resolve();
+          });
+      });
+    }
+  };
+}
+
+const listedManifest = { fetchedAt: 1, hosts: ["bit.ly", "t.co"], features: ["redirects", "meta"] };
+const resolverEndpoint = "https://resolver.example.net/?token=abc";
+const expandedAnswer = {
+  version: 1,
+  url: "https://www.example.com/article?utm_source=bitly&id=42",
+  expanded: true,
+  hops: [],
+  meta: { title: "An article about links", siteName: "Example" }
+};
+
+// With clipboard "item" the navigator has write() and the window has
+// ClipboardItem and Blob; with "text" only writeText exists, as in the
+// default harness, so the two-write fallback runs.
+function createResolverHarness({ clipboard = "item", reducedMotion = false, historyEntries = [], navigatorOverrides = {} } = {}) {
+  const resolver = createResolverFetch();
+  const clipboardWrites = [];
+  const items = [];
+  const writeTextCalls = [];
+  const harness = createHarness({
+    reducedMotion,
+    historyEntries,
+    resolverSettings: { endpoint: resolverEndpoint, manifest: listedManifest },
+    fetch: resolver.fetch,
+    navigatorOverrides: {
+      ...(clipboard === "item"
+        ? { clipboard: createItemClipboard({ clipboardWrites, items, writeTextCalls, supersede: true }) }
+        : {}),
+      ...navigatorOverrides
+    },
+    windowOverrides: clipboard === "item" ? { ClipboardItem: FakeClipboardItem, Blob } : {}
+  });
+
+  return {
+    ...harness,
+    resolver,
+    clipboardWrites: clipboard === "item" ? clipboardWrites : harness.clipboardWrites,
+    items,
+    writeTextCalls
+  };
+}
+
+// A document paste whose clean result the test can await.
+function pasteForResult(app, text) {
+  return app.input.handleDocumentPaste(
+    createPasteEvent({ "text/plain": text }, { target: new FakeElement("BUTTON") })
+  );
+}
+
+// The manifest refresh on start is the first fetch call; the tests answer it
+// with the same manifest so it never interferes.
+async function initWithManifest(harness) {
+  await harness.app.init();
+  harness.resolver.calls[0].answer(200, {
+    service: "cleanmylink-resolver",
+    version: 1,
+    hosts: listedManifest.hosts,
+    features: listedManifest.features
+  });
+  await harness.app.state.manifestRefresh;
+  harness.resolver.calls.length = 0;
+}
+
+test("app waits for a listed short link, writes once with a promise-valued item, and diffs the pasted text to the expanded URL", async () => {
+  const harness = createResolverHarness();
+  const { app, documentObject, resolver, clipboardWrites, items, writeTextCalls, clock, errors } = harness;
+  const status = documentObject.querySelector("#status-message");
+  const output = documentObject.querySelector("#clean-output");
+  const stage = documentObject.querySelector(".clean-stage");
+  const pasted = "https://l.facebook.com/l.php?u=https%3A%2F%2Fbit.ly%2F3abc%3Futm_source%3Dfb&h=AT0x";
+
+  await initWithManifest(harness);
+  const pasting = pasteForResult(app, pasted);
+  await flush();
+
+  // The resolver sees the offline-cleaned URL, never the pasted wrapper.
+  assert.equal(resolver.calls.length, 1);
+  assert.equal(resolver.calls[0].target, "https://bit.ly/3abc");
+  assert.equal(resolver.calls[0].init.credentials, "omit");
+  assert.equal(app.state.pendingResolves.size, 1);
+  assert.equal(status.textContent, "Expanding short link...");
+  assert.equal(items.length, 1);
+  assert.equal(typeof items[0].data["text/plain"].then, "function");
+  assert.deepEqual(clipboardWrites, []);
+  assert.deepEqual(writeTextCalls, []);
+  assert.equal(stage.dataset.state, "cleaning");
+  assert.equal(app.state.stageResult.pending, true);
+  assert.deepEqual(output.children.map((token) => [token.className, token.textContent]), [["tok tok-same", pasted]]);
+  assert.equal(clock.pending, 1);
+
+  resolver.calls[0].answer(200, expandedAnswer);
+  const result = await pasting;
+
+  assert.equal(result.output, "https://www.example.com/article?id=42");
+  assert.equal(result.expanded, true);
+  assert.equal(result.written, true);
+  assert.deepEqual(clipboardWrites, ["https://www.example.com/article?id=42"]);
+  assert.deepEqual(writeTextCalls, []);
+  assert.equal(items.length, 1);
+  assert.equal(status.textContent, "All clear!");
+  assert.equal(app.state.pendingResolves.size, 0);
+  assert.equal(app.state.lastResult.output, "https://www.example.com/article?id=42");
+
+  // One diff, from the pasted text to the outcome, with the reveal timer armed.
+  assert.equal(stage.dataset.state, "cleaning");
+  const segmentText = (kinds) =>
+    output.children.filter((token) => kinds.includes(token.className)).map((token) => token.textContent).join("");
+  assert.equal(segmentText(["tok tok-same", "tok tok-removed"]), pasted);
+  assert.equal(segmentText(["tok tok-same", "tok tok-added"]), "https://www.example.com/article?id=42");
+  assert.equal(clock.pending, 1);
+
+  assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), ["https://www.example.com/article?id=42"]);
+  assert.deepEqual(app.state.historyEntries[0].meta, { title: "An article about links", siteName: "Example" });
+  assert.equal(documentObject.querySelector("#history-list").children[0].children[0].children[0].textContent, "An article about links");
+
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs);
+  assert.equal(stage.dataset.state, "done");
+  assert.equal(outputText(output), "https://www.example.com/article?id=42");
+  await clock.advance(app.config.resultHoldMs);
+  assert.equal(stage.dataset.state, "idle");
+  assert.equal(clock.pending, 0);
+  assert.deepEqual(errors, []);
+});
+
+test("app falls back to the offline result after the decision window and attaches the late meta to that entry", async () => {
+  const harness = createResolverHarness();
+  const { app, documentObject, resolver, clipboardWrites, clock, errors } = harness;
+  const status = documentObject.querySelector("#status-message");
+  const output = documentObject.querySelector("#clean-output");
+  const list = documentObject.querySelector("#history-list");
+
+  await initWithManifest(harness);
+  const pasting = pasteForResult(app, "https://bit.ly/3abc?utm_source=x");
+  await flush();
+  assert.equal(status.textContent, "Expanding short link...");
+
+  await clock.advance(app.config.resolveDecisionMs - 1);
+  assert.deepEqual(clipboardWrites, []);
+  await clock.advance(1);
+  const result = await pasting;
+
+  assert.equal(result.output, "https://bit.ly/3abc");
+  assert.equal(result.expanded, false);
+  assert.deepEqual(clipboardWrites, ["https://bit.ly/3abc"]);
+  assert.equal(status.textContent, "All clear!");
+  assert.equal(outputText(output), "https://bit.ly/3abc?utm_source=x");
+  assert.equal(output.children.some((token) => token.className === "tok tok-removed"), true);
+  assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), ["https://bit.ly/3abc"]);
+  assert.equal("meta" in app.state.historyEntries[0], false);
+  // The request is not aborted at the decision: it runs on for the meta.
+  assert.equal(resolver.calls[0].init.signal.aborted, false);
+  assert.equal(app.state.pendingResolves.size, 1);
+
+  resolver.calls[0].answer(200, expandedAnswer);
+  await flush();
+
+  assert.deepEqual(clipboardWrites, ["https://bit.ly/3abc"]);
+  assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), ["https://bit.ly/3abc"]);
+  assert.deepEqual(app.state.historyEntries[0].meta, { title: "An article about links", siteName: "Example" });
+  assert.equal(list.children[0].classes.has("has-title"), true);
+  assert.equal(list.children[0].classes.has("is-new"), false);
+  assert.equal(app.state.pendingResolves.size, 0);
+  assert.deepEqual(errors, []);
+
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+  assert.equal(clock.pending, 0);
+});
+
+test("app resolves to the offline result at once on a null answer and clears the decision timer", async () => {
+  const harness = createResolverHarness();
+  const { app, documentObject, resolver, clipboardWrites, clock, errors } = harness;
+  const status = documentObject.querySelector("#status-message");
+
+  await initWithManifest(harness);
+
+  const pasting = pasteForResult(app, "https://t.co/AbC123");
+  await flush();
+  assert.equal(status.textContent, "Expanding short link...");
+  resolver.calls[0].answer(502, { error: "upstream", message: "target answered 503" });
+  const result = await pasting;
+
+  assert.equal(result.output, "https://t.co/AbC123");
+  assert.equal(result.changed, false);
+  assert.deepEqual(clipboardWrites, ["https://t.co/AbC123"]);
+  assert.equal(status.textContent, "All clear!");
+  assert.equal(status.classes.has("is-pulsing"), true);
+  assert.equal(app.state.stage, "done");
+  assert.equal(clock.pending, 1);
+  assert.equal("meta" in app.state.historyEntries[0], false);
+
+  await clock.advance(app.config.resultHoldMs);
+  assert.equal(clock.pending, 0);
+
+  // An answer that is listed but not expanded keeps the offline result and its meta.
+  const second = pasteForResult(app, "https://bit.ly/3abc");
+  await flush();
+  resolver.calls[1].answer(200, { version: 1, url: "https://bit.ly/3abc", expanded: false, meta: { title: "Verify you are human" } });
+  await second;
+  assert.deepEqual(clipboardWrites, ["https://t.co/AbC123", "https://bit.ly/3abc"]);
+  assert.deepEqual(app.state.historyEntries[0], {
+    ...app.state.historyEntries[0],
+    url: "https://bit.ly/3abc",
+    meta: { title: "Verify you are human" }
+  });
+  assert.deepEqual(errors, []);
+});
+
+test("app writes twice without ClipboardItem and shows Copy with the expanded result when the second write is refused", async () => {
+  const harness = createResolverHarness({ clipboard: "text" });
+  const { app, documentObject, resolver, clipboardWrites, clock, errors } = harness;
+  const status = documentObject.querySelector("#status-message");
+
+  await initWithManifest(harness);
+  const pasting = pasteForResult(app, "https://bit.ly/3abc");
+  await flush();
+
+  assert.deepEqual(clipboardWrites, ["https://bit.ly/3abc"]);
+  assert.equal(status.textContent, "Expanding short link...");
+  resolver.calls[0].answer(200, expandedAnswer);
+  const result = await pasting;
+
+  assert.deepEqual(clipboardWrites, ["https://bit.ly/3abc", "https://www.example.com/article?id=42"]);
+  assert.equal(result.written, true);
+  assert.equal(status.textContent, "All clear!");
+  assert.equal(app.state.historyEntries[0].url, "https://www.example.com/article?id=42");
+  assert.deepEqual(app.state.historyEntries[0].meta, { title: "An article about links", siteName: "Example" });
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+
+  // A constructor that rejects a promise value falls back to the two writes too.
+  harness.windowObject.ClipboardItem = class {
+    constructor(data) {
+      if (typeof data["text/plain"]?.then === "function") {
+        throw new TypeError("Promise values are not supported.");
+      }
+    }
+  };
+  harness.windowObject.Blob = Blob;
+  harness.navigatorObject.clipboard.write = async () => {
+    throw new Error("write must not be reached");
+  };
+  const second = pasteForResult(app, "https://t.co/AbC123");
+  await flush();
+  assert.deepEqual(clipboardWrites.slice(2), ["https://t.co/AbC123"]);
+  resolver.calls[1].answer(200, { version: 1, url: "https://t.co/AbC123", expanded: false });
+  await second;
+  assert.deepEqual(clipboardWrites.slice(2), ["https://t.co/AbC123"]);
+  await clock.advance(app.config.resultHoldMs);
+  assert.deepEqual(errors, []);
+
+  // A refused second write shows Copy with the expanded result.
+  const refusedWrites = [];
+  let writes = 0;
+  harness.navigatorObject.clipboard = {
+    async readText() {
+      return "";
+    },
+    async writeText(value) {
+      writes += 1;
+      if (writes === 2) {
+        const error = new Error("Write permission denied.");
+        error.name = "NotAllowedError";
+        throw error;
+      }
+
+      refusedWrites.push(value);
+    }
+  };
+  delete harness.windowObject.ClipboardItem;
+  const third = pasteForResult(app, "https://bit.ly/3abc");
+  await flush();
+  resolver.calls[2].answer(200, expandedAnswer);
+  const thirdResult = await third;
+
+  assert.equal(thirdResult.written, false);
+  assert.deepEqual(refusedWrites, ["https://bit.ly/3abc"]);
+  assert.equal(status.textContent, "All clear!");
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs);
+  assert.equal(app.state.buttonMode, "copy");
+  assert.equal(outputText(documentObject.querySelector("#clean-output")), "https://www.example.com/article?id=42");
+  assert.equal(app.state.lastResult.output, "https://www.example.com/article?id=42");
+  assert.deepEqual(errors, []);
+});
+
+test("app writes an unlisted host at once, sends the offline URL, and attaches the late meta in place", async () => {
+  const older = { url: "https://example.com/older", timestamp: Date.now() - 60_000 };
+  const harness = createResolverHarness({ historyEntries: [older], clipboard: "text" });
+  const { app, documentObject, resolver, clipboardWrites, clock, errors } = harness;
+  const status = documentObject.querySelector("#status-message");
+  const list = documentObject.querySelector("#history-list");
+
+  await initWithManifest(harness);
+  const statuses = [];
+  const originalSetStatusText = app.ui.setStatusText;
+  app.ui.setStatusText = (text) => {
+    statuses.push(text);
+    originalSetStatusText(text);
+  };
+
+  await pasteOnPage(documentObject, "https://www.example.com/article?utm_source=x");
+
+  assert.deepEqual(clipboardWrites, ["https://www.example.com/article"]);
+  assert.deepEqual(statuses, ["All clear!"]);
+  assert.equal(resolver.calls.length, 1);
+  assert.equal(resolver.calls[0].target, "https://www.example.com/article");
+  assert.equal(app.state.pendingResolves.size, 1);
+  assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), ["https://www.example.com/article", older.url]);
+  assert.equal("meta" in app.state.historyEntries[0], false);
+  // Mobile order: older above, newest nearest the panel.
+  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item is-new"]);
+
+  resolver.calls[0].answer(200, {
+    version: 1,
+    url: "https://www.example.com/article",
+    expanded: false,
+    meta: { title: "An article about links", description: "How short links hide where they go." }
+  });
+  await flush();
+
+  assert.deepEqual(statuses, ["All clear!"]);
+  assert.deepEqual(clipboardWrites, ["https://www.example.com/article"]);
+  assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), ["https://www.example.com/article", older.url]);
+  assert.deepEqual(app.state.historyEntries[0].meta, {
+    title: "An article about links",
+    description: "How short links hide where they go."
+  });
+  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item"]);
+  assert.deepEqual(list.children.map((item) => item.classes.has("has-title")), [false, true]);
+  assert.equal(list.children[1].children[0].children[0].textContent, "An article about links");
+  assert.equal(app.state.pendingResolves.size, 0);
+  assert.equal(harness.historyWrites.length, 2);
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+  assert.deepEqual(errors, []);
+});
+
+test("app drops a background answer for a pruned entry and aborts the pending resolve on a re-clean or page hide", async () => {
+  const harness = createResolverHarness({ clipboard: "text" });
+  const { app, documentObject, windowObject, resolver, clock, errors } = harness;
+
+  await initWithManifest(harness);
+  await pasteOnPage(documentObject, "https://www.example.com/gone?fbclid=1");
+  const writesBefore = harness.historyWrites.length;
+  app.state.historyEntries = [];
+  app.ui.renderHistory();
+  resolver.calls[0].answer(200, { version: 1, url: "https://www.example.com/gone", expanded: false, meta: { title: "Nobody" } });
+  await flush();
+
+  assert.deepEqual(app.state.historyEntries, []);
+  assert.equal(harness.historyWrites.length, writesBefore);
+  assert.equal(documentObject.querySelector("#history-list").children.length, 0);
+
+  await pasteOnPage(documentObject, "https://www.example.com/again");
+  assert.equal(resolver.calls[1].init.signal.aborted, false);
+  await pasteOnPage(documentObject, "https://www.example.com/again?utm_source=x");
+  assert.equal(resolver.calls[1].init.signal.aborted, true);
+  assert.equal(resolver.calls[2].init.signal.aborted, false);
+  assert.equal(app.state.pendingResolves.size, 1);
+  await flush();
+  assert.equal(app.state.pendingResolves.size, 1);
+
+  resolver.calls[2].answer(200, { version: 1, url: "https://www.example.com/again", expanded: false, meta: { title: "Again" } });
+  await flush();
+  assert.deepEqual(app.state.historyEntries[0].meta, { title: "Again" });
+
+  await pasteOnPage(documentObject, "https://www.example.com/other");
+  assert.equal(app.state.pendingResolves.size, 1);
+  await windowObject.dispatchEvent({ type: "pagehide" });
+  assert.equal(app.state.pendingResolves.size, 0);
+  assert.equal(resolver.calls[3].init.signal.aborted, true);
+  await flush();
+  assert.equal("meta" in app.state.historyEntries[0], false);
+
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+  assert.deepEqual(errors, []);
+});
+
+test("app skips the resolver without an endpoint and while offline", async () => {
+  const unset = createHarness({ clipboardText: "https://bit.ly/3abc?utm_source=x" });
+  await unset.app.init();
+  const statuses = [];
+  const originalSetStatusText = unset.app.ui.setStatusText;
+  unset.app.ui.setStatusText = (text) => {
+    statuses.push(text);
+    originalSetStatusText(text);
+  };
+  await unset.app.clipboard.cleanLatest();
+
+  assert.deepEqual(unset.fetchCalls, []);
+  assert.deepEqual(unset.clipboardWrites, ["https://bit.ly/3abc"]);
+  assert.deepEqual(statuses, ["All clear!"]);
+  assert.equal(unset.app.state.pendingResolves.size, 0);
+  assert.equal(unset.app.state.historyEntries[0].url, "https://bit.ly/3abc");
+
+  const offline = createResolverHarness({ navigatorOverrides: { onLine: false } });
+  await offline.app.init();
+  assert.deepEqual(offline.resolver.calls, []);
+  const offlineStatuses = [];
+  const offlineSetStatusText = offline.app.ui.setStatusText;
+  offline.app.ui.setStatusText = (text) => {
+    offlineStatuses.push(text);
+    offlineSetStatusText(text);
+  };
+  await pasteOnPage(offline.documentObject, "https://bit.ly/3abc?utm_source=x");
+
+  assert.deepEqual(offline.resolver.calls, []);
+  assert.deepEqual(offline.items, []);
+  assert.deepEqual(offline.clipboardWrites, ["https://bit.ly/3abc"]);
+  assert.deepEqual(offlineStatuses, ["All clear!"]);
+  assert.equal(offline.app.state.pendingResolves.size, 0);
+  assert.deepEqual(offline.errors, []);
+});
+
+test("app lets a newer clean supersede a pending awaited write silently", async () => {
+  const harness = createResolverHarness();
+  const { app, documentObject, resolver, clipboardWrites, clock, errors } = harness;
+  const status = documentObject.querySelector("#status-message");
+  const output = documentObject.querySelector("#clean-output");
+
+  await initWithManifest(harness);
+  const first = pasteForResult(app, "https://bit.ly/3abc");
+  await flush();
+  assert.equal(status.textContent, "Expanding short link...");
+
+  // The second paste starts a new write, which rejects the pending one.
+  await pasteOnPage(documentObject, "https://example.com/?utm_source=x");
+  assert.deepEqual(clipboardWrites, ["https://example.com/"]);
+  assert.equal(status.textContent, "All clear!");
+  assert.equal(outputText(output), "https://example.com/?utm_source=x");
+
+  await clock.advance(app.config.resolveDecisionMs);
+  const firstResult = await first;
+
+  // The first clean changed nothing on screen: the second one's display ran
+  // its course and the stage is back in idle.
+  assert.equal(firstResult.written, false);
+  assert.equal(status.textContent, "All clear!");
+  assert.equal(app.state.buttonMode, "paste");
+  assert.equal(app.state.stage, "idle");
+  assert.equal(output.hidden, true);
+  assert.deepEqual(clipboardWrites, ["https://example.com/"]);
+  assert.deepEqual(
+    app.state.historyEntries.map((entry) => entry.url),
+    ["https://bit.ly/3abc", "https://example.com/"]
+  );
+  assert.deepEqual(errors, []);
+
+  resolver.calls[0].answer(200, expandedAnswer);
+  resolver.calls[1].answer(200, { version: 1, url: "https://example.com/", expanded: false, meta: { title: "Example" } });
+  await flush();
+  assert.deepEqual(app.state.historyEntries.map((entry) => entry.meta?.title), ["An article about links", "Example"]);
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+  assert.equal(clock.pending, 0);
+});
+
+test("app shows the expanding status under reduced motion and finishes at once when the outcome lands", async () => {
+  const harness = createResolverHarness({ reducedMotion: true });
+  const { app, documentObject, resolver, clipboardWrites, clock, errors } = harness;
+  const status = documentObject.querySelector("#status-message");
+  const output = documentObject.querySelector("#clean-output");
+
+  await initWithManifest(harness);
+  const pasting = pasteForResult(app, "https://bit.ly/3abc");
+  await flush();
+
+  assert.equal(status.textContent, "Expanding short link...");
+  assert.equal(output.hidden, true);
+  assert.equal(app.state.stage, "idle");
+
+  resolver.calls[0].answer(200, expandedAnswer);
+  await pasting;
+
+  assert.deepEqual(clipboardWrites, ["https://www.example.com/article?id=42"]);
+  assert.equal(status.textContent, "All clear!");
+  assert.equal(output.hidden, true);
+  assert.equal(app.state.stage, "idle");
+  assert.equal(app.state.buttonMode, "paste");
+  assert.equal(clock.pending, 0);
+  assert.deepEqual(errors, []);
 });

@@ -537,6 +537,50 @@ automated:
       - no resolver, and onLine false, both skip the refresh without a request
       - an unreadable resolver settings record falls back to unset and is logged
 
+  - id: app-resolver-awaited
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - a listed host after offline unwrapping, a bit.ly link inside an l.facebook.com wrapper, shows "Expanding short link...", sends the resolver the offline-cleaned URL and never the pasted one, and keeps one pending resolve
+      - the clipboard write happens once, inside the paste, through clipboard.write with a ClipboardItem whose text/plain is a promise; writeText is never called
+      - while the outcome is pending the output shows the pasted text as plain tokens with the stage in "cleaning" and only the decision timer armed
+      - an answer within the window with expanded true resolves the item's promise to the expanded URL cleaned by the local pipeline, the status becomes "All clear!", the history entry is saved under that URL with the answer's meta, and the title renders
+      - the display then shows one diff from the pasted text to the outcome, so same plus removed rebuilds the pasted text and same plus added rebuilds the expanded URL, followed by the reveal, animation, hold, and idle as for any clean
+      - after the 3 s decision the offline result is written, the entry is saved without meta, the request is not aborted, and the answer that arrives later attaches its meta to the offline entry and re-renders the list without is-new
+      - a null answer, a 502, resolves to the offline result at once, clears the decision timer, and an unchanged offline result pulses the status
+      - a listed host answered with expanded false keeps the offline result and saves the answer's meta with it
+      - under reduced motion the status reads "Expanding short link..." with nothing rendered, and the clean finishes at once when the outcome lands
+      - a newer paste during the window supersedes the pending write silently; its rejection sets no status, no error, and no Copy, while the superseded clean still saves its history entry and its late title
+
+  - id: app-resolver-two-write
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - without ClipboardItem the offline result is written with writeText at once and the expanded result with a second writeText when the answer differs
+      - a ClipboardItem constructor that throws on a promise value falls back to the same two writes, and a second write is skipped when the outcome equals the offline result
+      - a refused second write shows Copy with the expanded result in the output and as lastResult, with the status "All clear!"
+
+  - id: app-resolver-background
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - an unlisted host writes the offline result at once, sets only "All clear!", and starts a resolve for the offline-cleaned URL, not the pasted one
+      - the late answer attaches its meta to the entry under that URL, re-renders the list with the order kept and no is-new, writes history through once more, and leaves the clipboard alone
+      - an answer for an entry that was pruned is dropped without a write
+      - a new clean of the same offline URL aborts the pending resolve's signal and keeps one pending request
+      - a pagehide event aborts every pending resolve, and the aborted request attaches nothing
+
+  - id: app-resolver-offline
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - without an endpoint a listed host is cleaned offline with no fetch, no "Expanding short link..." status, and no pending resolve
+      - with an endpoint and onLine false the same holds, and no ClipboardItem write is attempted
+
   - id: settings-controller-domain-settings
 
     type: unit
@@ -1025,4 +1069,6 @@ gaps:
   - the browser-* playwright-cli entries above were rewritten for the paste target on 2026-10-07 and have not been re-run against it; the unit tests and a 390x844 and 1280x800 screenshot pass of the idle, hold, Copy, and update states are what covers them today
   - "settings page with the keyboard open on the iPhone: the resolver field is the first text input in the app. Check the layout, the focus ring, and interactive-widget=resizes-content when the field is focused, and that Safari does not zoom into the 16px field"
   - "settings page resolver field against a live https endpoint: the three error messages, the checking label, and the saved endpoint showing again after a return to settings have only been exercised against the fake resolver on http://localhost:8787, under the development CSP. Until a server with an https endpoint exists, the production CSP's connect-src 'self' https: has not carried a real resolver request"
-  - "history titles on a device: a titled entry clamped to two lines with the URL beneath it, on both layouts, once a resolver attaches meta. Until then only hand-written entries in IndexedDB show the rendering"
+  - "history titles on a device: a titled entry clamped to two lines with the URL beneath it, on both layouts, once a resolver attaches meta. Until then only hand-written entries in IndexedDB and the fake resolver on desktop show the rendering"
+  - "the awaited write on iOS Safari and the home-screen app with a real network hop: the single promise-valued ClipboardItem write through a resolver on an https endpoint, including the offline fallback after 3 s and the late title. The spike proved the write itself; the flow has only run against the fake resolver in desktop Chromium"
+  - "the cleaning flow in macOS Safari and Firefox against the fake resolver: Safari for the superseding write rule, Firefox for whether a promise-valued ClipboardItem is accepted or the two-write fallback runs"

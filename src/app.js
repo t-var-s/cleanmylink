@@ -29,6 +29,10 @@ export function createApp({
       animationTimeoutMs: 450,
       resultHoldMs: 500,
       panelResizeMs: 240,
+      // A listed short link waits this long for the resolver before the
+      // offline result goes to the clipboard; the request itself runs on.
+      resolveDecisionMs: 3000,
+      resolveTimeoutMs: 10000,
       reducedMotionQuery: "(prefers-reduced-motion: reduce)",
       defaultStatus: "Remove junk parameters from any URL you paste or drop in.",
       defaultButtonLabel: "Click to paste a link here",
@@ -47,6 +51,7 @@ export function createApp({
       blocked: "Clipboard access is blocked. Try allowing clipboard permissions.",
       error: "Something went sideways while cleaning your clipboard.",
       pasteHint: "Press Cmd+V or Ctrl+V to paste a link.",
+      expanding: "Expanding short link...",
       updateAvailable: "A new version for this app is available online.",
       updateOffline: "Network went offline, can't update."
     },
@@ -70,6 +75,7 @@ export function createApp({
       stage: "idle",
       lastResult: null,
       stageResult: null,
+      stageInput: null,
       isAnimating: false,
       animationTimer: 0,
       dragDepth: 0,
@@ -80,7 +86,9 @@ export function createApp({
       panelAnimation: null,
       enabledTransforms: sharedTransforms.defaultEnabledTransforms,
       resolverSettings: getDefaultResolverSettings(),
-      manifestRefresh: null
+      manifestRefresh: null,
+      // Resolve requests in flight, keyed by the offline-cleaned URL.
+      pendingResolves: new Map()
     },
 
     transforms: sharedTransforms,
@@ -129,6 +137,118 @@ export function createApp({
         }
 
         return true;
+      },
+
+      // The cleaning flow's side of the resolver: one request per clean,
+      // started on the offline-cleaned URL and never the pasted one.
+      // Starts a resolve for an offline URL result, or returns null when the
+      // resolver does not apply: no endpoint, offline, or not a URL. The
+      // request keeps its answer once settled, so a caller can read it
+      // without awaiting.
+      start(offline) {
+        if (!offline.isUrl || !app.resolver.isConfigured() || navigatorObject.onLine === false) {
+          return null;
+        }
+
+        const url = offline.output;
+        app.resolving.abort(url);
+
+        const controller = new AbortController();
+        app.state.pendingResolves.set(url, controller);
+
+        const request = { url, answer: null, settled: false };
+        request.promise = app.resolver
+          .resolve(url, { signal: controller.signal, timeoutMs: app.config.resolveTimeoutMs })
+          .then((answer) => {
+            request.answer = answer;
+            request.settled = true;
+            return answer;
+          })
+          .finally(() => {
+            if (app.state.pendingResolves.get(url) === controller) {
+              app.state.pendingResolves.delete(url);
+            }
+          });
+
+        return request;
+      },
+
+      abort(url) {
+        const controller = app.state.pendingResolves.get(url);
+        if (controller) {
+          app.state.pendingResolves.delete(url);
+          controller.abort();
+        }
+      },
+
+      abortAll() {
+        for (const url of [...app.state.pendingResolves.keys()]) {
+          app.resolving.abort(url);
+        }
+      },
+
+      // The clipboard outcome for a listed host: the resolver's answer when it
+      // arrives within the decision window, else the offline result. Always
+      // settles, so a promise-valued clipboard write always completes.
+      decide(request, offline) {
+        return new Promise((resolve) => {
+          let timer = windowObject.setTimeout(() => {
+            timer = 0;
+            resolve(app.resolving.outcome(offline, null));
+          }, app.config.resolveDecisionMs);
+
+          request.promise.then((answer) => {
+            if (!timer) {
+              return;
+            }
+
+            windowObject.clearTimeout(timer);
+            timer = 0;
+            resolve(app.resolving.outcome(offline, answer));
+          });
+        });
+      },
+
+      // An expanded URL goes through the full local pipeline, since short-link
+      // destinations carry their own tracking parameters.
+      outcome(offline, answer) {
+        if (answer?.expanded) {
+          const expanded = app.transforms.cleanInput(answer.url, {
+            enabledTransforms: app.state.enabledTransforms
+          });
+
+          if (expanded.isUrl && app.transforms.isSafeHttpUrl(expanded.output)) {
+            return {
+              output: expanded.output,
+              isUrl: true,
+              changed: offline.changed || expanded.output !== offline.output,
+              expanded: true
+            };
+          }
+        }
+
+        return {
+          output: offline.output,
+          isUrl: offline.isUrl,
+          changed: offline.changed,
+          expanded: false
+        };
+      },
+
+      // Attaches a late answer's meta to the history entry the clean saved,
+      // and re-renders the list in place when it did attach.
+      async attachLate(url, request) {
+        const answer = await request.promise;
+        if (!answer?.meta) {
+          return false;
+        }
+
+        const attached = await app.history.attachMeta(url, answer.meta);
+        if (attached) {
+          app.ui.renderHistory();
+        }
+
+        return attached;
       }
     },
 
@@ -568,6 +688,58 @@ export function createApp({
         }
       },
 
+      // The awaited write for a listed short link: one clipboard.write()
+      // inside the gesture with a ClipboardItem whose text is a promise, so
+      // the browser waits for the resolver with the activation kept. The
+      // promise settles to the offline result at worst, or Safari holds the
+      // write open. A browser that rejects a promise-valued item at
+      // construction, or that has no ClipboardItem, gets two writeText calls
+      // instead: the offline result now, the expanded result when it differs.
+      async writeOutcome(offlineOutput, outcome) {
+        const clipboard = navigatorObject.clipboard;
+        const ClipboardItemCtor = windowObject.ClipboardItem;
+        const BlobCtor = windowObject.Blob;
+        const canWriteItem =
+          typeof clipboard?.write === "function" &&
+          typeof ClipboardItemCtor === "function" &&
+          typeof BlobCtor === "function";
+
+        if (canWriteItem) {
+          const text = outcome.then((final) => final.output, () => offlineOutput);
+          let writing = null;
+
+          try {
+            const item = new ClipboardItemCtor({
+              "text/plain": text.then((value) => new BlobCtor([value], { type: "text/plain" }))
+            });
+            writing = clipboard.write([item]);
+          } catch {
+            writing = null;
+          }
+
+          if (writing) {
+            try {
+              await writing;
+              return { written: true };
+            } catch (error) {
+              if (error?.name === "NotAllowedError") {
+                return { written: false };
+              }
+
+              throw error;
+            }
+          }
+        }
+
+        const first = await app.clipboard.writeBack(offlineOutput);
+        const final = await outcome;
+        if (final.output === offlineOutput) {
+          return first;
+        }
+
+        return app.clipboard.writeBack(final.output);
+      },
+
       async copyLast() {
         const { written } = await app.clipboard.writeBack(app.state.lastResult.output);
 
@@ -598,6 +770,7 @@ export function createApp({
       play(input, result) {
         app.stage.cancel();
         app.state.stageResult = result;
+        app.state.stageInput = input;
 
         if (app.state.buttonMode === "copy") {
           app.ui.setPrimaryActionMode("paste");
@@ -607,6 +780,28 @@ export function createApp({
           return;
         }
 
+        // A result whose output is still being decided holds the pasted text
+        // as plain tokens, the way the reveal shows it, until proceed() brings
+        // the diff.
+        if (result.pending) {
+          app.stage.render([{ text: input, kind: "same" }]);
+          return;
+        }
+
+        app.stage.reveal(input, result);
+      },
+
+      // The outcome of a pending result is known: show the diff from the
+      // pasted text to it, with the reveal and the animation as for any clean.
+      proceed(result) {
+        if (result !== app.state.stageResult || app.stage.prefersReducedMotion()) {
+          return;
+        }
+
+        app.stage.reveal(app.state.stageInput, result);
+      },
+
+      reveal(input, result) {
         if (!result.changed) {
           app.stage.render([{ text: result.output, kind: "same" }]);
           return;
@@ -743,6 +938,7 @@ export function createApp({
         app.stage.clearTimer();
         app.state.isAnimating = false;
         app.state.stageResult = null;
+        app.state.stageInput = null;
 
         // Hiding first lets the panel ease from the output's full height.
         if (!app.elements.output.hidden) {
@@ -763,37 +959,84 @@ export function createApp({
           };
         }
 
-        const result = app.transforms.cleanInput(text, {
+        // The offline result is always computed: it is the answer for most
+        // links and the fallback for a listed short link.
+        const offline = app.transforms.cleanInput(text, {
           enabledTransforms: app.state.enabledTransforms
         });
-        const cleaning = { ...result, source };
+        const cleaning = { ...offline, source };
         app.state.lastResult = cleaning;
-        // The write-back starts before anything else so it stays inside the activation.
-        const writing = app.clipboard.writeBack(result.output);
+
+        const request = app.resolving.start(offline);
+        const awaited = request !== null && app.resolver.isListedHost(offline.output);
+        let outcome = null;
+        let writing;
+
+        // The write starts before anything else so it stays inside the
+        // activation. A listed short link waits for the resolver through the
+        // clipboard item's promise; every other link is written at once and
+        // the resolver only enriches its history entry.
+        if (awaited) {
+          cleaning.pending = true;
+          outcome = app.resolving.decide(request, offline);
+          writing = app.clipboard.writeOutcome(offline.output, outcome);
+          app.ui.setStatus("expanding");
+        } else {
+          writing = app.clipboard.writeBack(offline.output);
+        }
+
+        // A write can be rejected while the outcome is still being decided,
+        // as when a newer write supersedes it; it is handled below once the
+        // outcome is known, so it must not count as unhandled until then.
+        writing.catch(() => {});
+
         app.stage.play(text.trim(), cleaning);
 
+        if (outcome) {
+          const final = await outcome;
+          Object.assign(cleaning, final, { pending: false });
+          app.stage.proceed(cleaning);
+        }
+
+        // A newer clean has taken over the status, the stage, and, in Safari,
+        // the clipboard: this one only keeps its history entry.
+        const isCurrent = () => app.state.lastResult === cleaning;
         let written;
         try {
           ({ written } = await writing);
         } catch (error) {
-          if (app.state.stageResult === cleaning) {
-            app.input.reset();
-          }
+          if (!isCurrent()) {
+            written = false;
+          } else {
+            if (app.state.stageResult === cleaning) {
+              app.input.reset();
+            }
 
-          throw error;
+            throw error;
+          }
         }
 
         cleaning.written = written;
-        app.ui.setStatus(result.changed ? "success" : "unchanged");
-        app.stage.finish(cleaning);
 
-        if (result.isUrl) {
-          await app.history.save(result.output);
-          app.ui.renderHistory({ newUrl: result.output });
+        if (isCurrent()) {
+          app.ui.setStatus(cleaning.changed ? "success" : "unchanged");
+          app.stage.finish(cleaning);
+        }
+
+        if (cleaning.isUrl) {
+          // An answer that already arrived saves its meta with the entry; a
+          // later one attaches to the entry under the clipboard outcome.
+          const meta = request?.settled ? request.answer?.meta ?? null : null;
+          await app.history.save(cleaning.output, meta);
+          app.ui.renderHistory({ newUrl: cleaning.output });
+
+          if (request && !request.settled) {
+            app.resolving.attachLate(cleaning.output, request);
+          }
         }
 
         return {
-          ...result,
+          ...cleaning,
           hadClipboardText: true,
           written
         };
@@ -1128,6 +1371,10 @@ export function createApp({
           if (documentObject.visibilityState === "visible") {
             app.pwa.checkForUpdate();
           }
+        });
+
+        windowObject.addEventListener("pagehide", () => {
+          app.resolving.abortAll();
         });
 
         if ("serviceWorker" in navigatorObject) {

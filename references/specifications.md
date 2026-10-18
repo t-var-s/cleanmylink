@@ -34,6 +34,7 @@ Status outcomes:
 - Clipboard permission denied: `Clipboard access is blocked. Try allowing clipboard permissions.`
 - Unexpected failure: `Something went sideways while cleaning your clipboard.`
 - If writing to clipboard fails, a Copy button appears.
+- With a link resolver set, a short link on one of the hosts the resolver expands shows `Expanding short link...` while the app waits for it, for at most three seconds, then `All clear!`. When the resolver answers in time the expanded link goes to the clipboard and to history; otherwise the offline-cleaned link does, and nothing says the resolver was tried. Every other link is cleaned and written at once, and the resolver's answer only adds a title to the history entry when it arrives.
 
 ## Clipboard transformation rules
 
