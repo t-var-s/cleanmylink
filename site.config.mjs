@@ -1,4 +1,16 @@
-export const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
+// connect-src allows https: so the page can reach the link resolver the user
+// chose in settings, whose host cannot be known ahead of time. script-src stays
+// 'self', so the loosening only matters to code the user already chose to run.
+export const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https:; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+// The dev server carries the same meta tag, so a fake resolver on
+// http://localhost:8787 needs the local http origins added to connect-src.
+// Only the Vite dev server uses this string; dist/ and the Netlify header
+// carry the production policy.
+export const developmentContentSecurityPolicy = contentSecurityPolicy.replace(
+  "connect-src 'self' https:;",
+  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*;"
+);
 
 export const pages = {
   "/index.html": {
@@ -102,53 +114,55 @@ const twitterImageHeadTags = [
   }
 ];
 
-const policyAndAssetHeadTags = [
-  {
-    tag: "meta",
-    attrs: {
-      "http-equiv": "Content-Security-Policy",
-      content: contentSecurityPolicy
+function policyAndAssetHeadTags({ development }) {
+  return [
+    {
+      tag: "meta",
+      attrs: {
+        "http-equiv": "Content-Security-Policy",
+        content: development ? developmentContentSecurityPolicy : contentSecurityPolicy
+      }
+    },
+    {
+      tag: "meta",
+      attrs: {
+        name: "referrer",
+        content: "no-referrer"
+      }
+    },
+    {
+      tag: "link",
+      attrs: {
+        rel: "manifest",
+        href: "/manifest.webmanifest"
+      }
+    },
+    {
+      tag: "link",
+      attrs: {
+        rel: "icon",
+        href: "/assets/favicon-48-v4.png",
+        type: "image/png",
+        sizes: "48x48"
+      }
+    },
+    {
+      tag: "link",
+      attrs: {
+        rel: "apple-touch-icon",
+        sizes: "180x180",
+        href: "/assets/apple-touch-icon-180-v4.png"
+      }
+    },
+    {
+      tag: "link",
+      attrs: {
+        rel: "stylesheet",
+        href: "/src/styles.css"
+      }
     }
-  },
-  {
-    tag: "meta",
-    attrs: {
-      name: "referrer",
-      content: "no-referrer"
-    }
-  },
-  {
-    tag: "link",
-    attrs: {
-      rel: "manifest",
-      href: "/manifest.webmanifest"
-    }
-  },
-  {
-    tag: "link",
-    attrs: {
-      rel: "icon",
-      href: "/assets/favicon-48-v4.png",
-      type: "image/png",
-      sizes: "48x48"
-    }
-  },
-  {
-    tag: "link",
-    attrs: {
-      rel: "apple-touch-icon",
-      sizes: "180x180",
-      href: "/assets/apple-touch-icon-180-v4.png"
-    }
-  },
-  {
-    tag: "link",
-    attrs: {
-      rel: "stylesheet",
-      href: "/src/styles.css"
-    }
-  }
-];
+  ];
+}
 
 function escapeHtmlAttribute(value) {
   return String(value)
@@ -170,7 +184,7 @@ export function getPageConfig(pathname) {
   return pages[pathname === "/" ? "/index.html" : pathname];
 }
 
-export function renderHeadTags(page) {
+export function renderHeadTags(page, { development = false } = {}) {
   const headTags = [
     ...documentHeadTags,
     {
@@ -217,7 +231,7 @@ export function renderHeadTags(page) {
       }
     },
     ...twitterImageHeadTags,
-    ...policyAndAssetHeadTags
+    ...policyAndAssetHeadTags({ development })
   ];
 
   return [

@@ -11,7 +11,11 @@ function buildInput() {
   );
 }
 
-function appHeadPlugin() {
+// Injects the generated head tags. Under the dev server, which Vite signals
+// through context.server, the CSP meta tag carries the development policy
+// so a fake resolver on a local http origin can be reached; the build and
+// the Netlify header carry the production policy only.
+export function appHeadPlugin() {
   return {
     name: "cleanmylink-app-head",
     enforce: "pre",
@@ -28,7 +32,10 @@ function appHeadPlugin() {
           throw new Error(`Missing app-head marker in ${context.path}.`);
         }
 
-        return html.replace("<!-- app-head -->", renderHeadTags(page));
+        return html.replace(
+          "<!-- app-head -->",
+          renderHeadTags(page, { development: Boolean(context.server) })
+        );
       }
     }
   };

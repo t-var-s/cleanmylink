@@ -616,6 +616,27 @@ automated:
     covers:
       - the Netlify Content-Security-Policy response header matches the shared app CSP policy string
 
+  - id: build-csp-connect
+    type: build
+    file: test/build.test.js
+    command: npm test
+    covers:
+      - the production CSP string carries connect-src 'self' https: and no local origin
+      - both built HTML pages carry connect-src 'self' https: and contain neither localhost nor 127.0.0.1
+      - the Netlify header carries connect-src 'self' https:
+      - the development policy is the production string with http://localhost:* http://127.0.0.1:* appended to connect-src and nothing else changed
+      - renderHeadTags renders the production policy by default and the development policy with { development: true }
+      - the head plugin's HTML transform injects the development policy only when the context carries a dev server, and the production policy otherwise
+
+  - id: sw-cross-origin
+    type: build
+    file: test/build.test.js
+    command: npm test
+    covers:
+      - the generated worker's fetch handler, run in a sandbox with a fake worker global, returns early for a GET to another origin without calling respondWith, caches.match, or fetch
+      - a same-origin GET still calls respondWith, caches.match, and fetch
+      - a same-origin POST is left to the browser
+
 manual_verified:
   - id: browser-clean-url-success
     type: browser

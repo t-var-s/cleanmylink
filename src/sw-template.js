@@ -31,6 +31,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // A cross-origin request, such as a call to the link resolver, goes
+  // straight to the network without waking the cache.
+  if (new URL(event.request.url).origin !== self.location.origin) {
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) {
@@ -38,7 +44,7 @@ self.addEventListener("fetch", (event) => {
       }
 
       return fetch(event.request).then((response) => {
-        if (!response.ok || !event.request.url.startsWith(self.location.origin)) {
+        if (!response.ok) {
           return response;
         }
 

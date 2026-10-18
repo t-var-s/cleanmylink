@@ -2,8 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { contentSecurityPolicy, pages } from "../site.config.mjs";
+import {
+  contentSecurityPolicy,
+  developmentContentSecurityPolicy,
+  pages,
+  renderHeadTags
+} from "../site.config.mjs";
+import { appHeadPlugin } from "../vite.config.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -104,4 +111,118 @@ test("Netlify CSP header stays aligned with the shared app policy", () => {
 
   assert.ok(match, "Netlify CSP header is missing.");
   assert.equal(match[1], contentSecurityPolicy);
+});
+
+test("production CSP allows https connections and the built HTML carries no local origin", () => {
+  assert.match(contentSecurityPolicy, /; connect-src 'self' https:; /);
+  assert.doesNotMatch(contentSecurityPolicy, /localhost|127\.0\.0\.1/);
+
+  for (const page of Object.values(pages)) {
+    const html = readDistFile(path.basename(page.input));
+    assert.match(html, /connect-src 'self' https:;/);
+    assert.doesNotMatch(html, /localhost|127\.0\.0\.1/);
+  }
+
+  const netlifyToml = readRootFile("netlify.toml");
+  assert.match(netlifyToml, /Content-Security-Policy = "[^"]*connect-src 'self' https:;[^"]*"/);
+});
+
+test("development CSP appends the local http origins to connect-src and only the dev server gets it", () => {
+  assert.equal(
+    developmentContentSecurityPolicy,
+    contentSecurityPolicy.replace(
+      "connect-src 'self' https:;",
+      "connect-src 'self' https: http://localhost:* http://127.0.0.1:*;"
+    )
+  );
+  assert.notEqual(developmentContentSecurityPolicy, contentSecurityPolicy);
+
+  const page = pages["/index.html"];
+  assert.match(renderHeadTags(page), new RegExp(`content="${escapeRegExp(contentSecurityPolicy)}"`));
+  assert.match(
+    renderHeadTags(page, { development: true }),
+    new RegExp(`content="${escapeRegExp(developmentContentSecurityPolicy)}"`)
+  );
+
+  const { handler } = appHeadPlugin().transformIndexHtml;
+  const source = "<html><head><!-- app-head --></head><body></body></html>";
+  const built = handler(source, { path: "/index.html" });
+  const served = handler(source, { path: "/index.html", server: {} });
+
+  assert.match(built, new RegExp(`content="${escapeRegExp(contentSecurityPolicy)}"`));
+  assert.doesNotMatch(built, /localhost/);
+  assert.match(served, new RegExp(`content="${escapeRegExp(developmentContentSecurityPolicy)}"`));
+});
+
+// Runs dist/sw.js in a sandbox with a fake worker global, so the fetch
+// handler can be called with requests of different origins.
+function loadServiceWorker() {
+  const origin = "https://cleanmylink.example";
+  const listeners = new Map();
+  const calls = { match: [], fetch: [], respondWith: [] };
+  const self = {
+    location: { origin },
+    clients: { claim: async () => {} },
+    skipWaiting() {},
+    addEventListener(type, listener) {
+      listeners.set(type, listener);
+    }
+  };
+  const sandbox = {
+    self,
+    URL,
+    caches: {
+      async match(request) {
+        calls.match.push(request.url);
+        return undefined;
+      },
+      async open() {
+        return { addAll: async () => {}, put: async () => {} };
+      },
+      async keys() {
+        return [];
+      }
+    },
+    async fetch(request) {
+      calls.fetch.push(request.url);
+      return { ok: true, clone: () => ({}) };
+    }
+  };
+
+  vm.runInNewContext(readDistFile("sw.js"), sandbox);
+
+  return {
+    origin,
+    calls,
+    async dispatchFetch({ url, method = "GET" }) {
+      let handled = null;
+      listeners.get("fetch")({
+        request: { url, method },
+        respondWith(promise) {
+          calls.respondWith.push(url);
+          handled = promise;
+        }
+      });
+      return handled ? handled : null;
+    }
+  };
+}
+
+test("generated service worker returns early for cross-origin requests and never calls respondWith", async () => {
+  const worker = loadServiceWorker();
+
+  await worker.dispatchFetch({ url: "https://resolver.example.net/?token=abc&url=https%3A%2F%2Fbit.ly%2F3abc" });
+  await worker.dispatchFetch({ url: "http://localhost:8787/?token=dev" });
+  assert.deepEqual(worker.calls.respondWith, []);
+  assert.deepEqual(worker.calls.match, []);
+  assert.deepEqual(worker.calls.fetch, []);
+
+  const sameOrigin = `${worker.origin}/assets/app.js`;
+  await worker.dispatchFetch({ url: sameOrigin });
+  assert.deepEqual(worker.calls.respondWith, [sameOrigin]);
+  assert.deepEqual(worker.calls.match, [sameOrigin]);
+  assert.deepEqual(worker.calls.fetch, [sameOrigin]);
+
+  await worker.dispatchFetch({ url: sameOrigin, method: "POST" });
+  assert.equal(worker.calls.respondWith.length, 1);
 });

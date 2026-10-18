@@ -31,7 +31,7 @@ The hero panel's height follows its content: the status wraps to one line or fiv
 
 - [`../index.html`](../index.html): main Vite HTML entry with the shared head injection marker, hero panel with a visually hidden `h1`, a `role="status"` paragraph, and `.clean-stage` with a hidden, `aria-hidden` `output` for the transformation display and the paste target button, history section, initial saved-links loading copy, settings navigation after `main`, and module script loading
 - [`../settings.html`](../settings.html): settings Vite HTML entry with the shared head injection marker, domain-transform toggles, initial settings loading row, disabled-until-ready save navigation, and module script loading, which the build marks render-blocking
-- [`../site.config.mjs`](../site.config.mjs): Vite-side page registry, shared head metadata including the viewport meta with `interactive-widget=resizes-content`, page-specific title/description values, and the shared CSP policy string. The `theme-color` is `#091018`, the page background, so browser chrome on phones matches the app instead of a neutral grey
+- [`../site.config.mjs`](../site.config.mjs): Vite-side page registry, shared head metadata including the viewport meta with `interactive-widget=resizes-content`, page-specific title/description values, and the two CSP policy strings: the production policy and the development policy the dev server injects. The `theme-color` is `#091018`, the page background, so browser chrome on phones matches the app instead of a neutral grey
 - [`../src/styles.css`](../src/styles.css): mobile-first layout, button, history, settings, view-transition, responsive desktop breakpoint at `960px`, and reduced-motion handling
 - [`../src/transforms.js`](../src/transforms.js): ESM transform registry and shared cleanup logic for URLs and plain text
 - [`../src/diff.js`](../src/diff.js): pure token diff between the text before and after cleaning, used by the transformation display
@@ -43,12 +43,12 @@ The hero panel's height follows its content: the status wraps to one line or fiv
 - [`../src/settings-storage.js`](../src/settings-storage.js): settings normalization, defaulting, serialization, and enabled-transform composition helpers, plus the resolver settings normaliser, endpoint parser, and equality helper
 - [`../src/settings.js`](../src/settings.js): settings page factory and controller for loading domain settings, rendering domain toggles, the resolver field with its validation and manifest check, saving staged changes, and handling settings storage read/write failures
 - [`../src/settings-main.js`](../src/settings-main.js): browser bootstrap entry that starts the settings page
-- [`../src/sw-template.js`](../src/sw-template.js): service worker template with build-time placeholders for app version and precached app-shell paths
+- [`../src/sw-template.js`](../src/sw-template.js): service worker template with build-time placeholders for app version and precached app-shell paths; its fetch handler leaves cross-origin requests to the network
 - [`../public/manifest.webmanifest`](../public/manifest.webmanifest): install metadata and app icons, copied to `dist/` by Vite
 - [`../public/assets/`](../public/assets): stable-path install icons, social preview image, and other public assets copied to `dist/assets/`
 - [`../src/assets/`](../src/assets): source assets imported by bundled CSS, such as local fonts
 - [`../scripts/generate-sw.js`](../scripts/generate-sw.js): post-build service worker generator that writes `dist/sw.js`
-- [`../vite.config.mjs`](../vite.config.mjs): Vite config with explicit `dist` output
+- [`../vite.config.mjs`](../vite.config.mjs): Vite config with explicit `dist` output and the head plugin that picks the development CSP under the dev server
 - [`../netlify.toml`](../netlify.toml): Netlify build command, publish directory, and cache/security headers
 - [`../test/transforms.test.js`](../test/transforms.test.js): Node test suite for transform behavior
 - [`../test/diff.test.js`](../test/diff.test.js): Node test suite for the tokenizer and the token diff
@@ -56,7 +56,7 @@ The hero panel's height follows its content: the status wraps to one line or fiv
 - [`../test/storage.test.js`](../test/storage.test.js): Node test suite for the storage adapter, domain-transform settings, and resolver settings behavior
 - [`../test/settings.test.js`](../test/settings.test.js): Node test suite for the settings page controller, including the resolver field
 - [`../test/app.test.js`](../test/app.test.js): Node test suite for app module import safety, history behavior including `meta`, clipboard cleaning, the paste target, document paste and drop sources, the transformation display, the Copy fallback, responsive history ordering, the manifest refresh on start, and PWA update button states
-- [`../test/build.test.js`](../test/build.test.js): Node test suite for build output and generated service worker behavior
+- [`../test/build.test.js`](../test/build.test.js): Node test suite for build output, the two CSP strings and where each lands, and generated service worker behavior, run in a sandbox with a fake worker global
 
 ## Runtime implementation details
 
@@ -335,7 +335,7 @@ Shared generated head metadata:
 
 - character set, viewport, theme color, and referrer policy
 - the viewport meta is `width=device-width, initial-scale=1, interactive-widget=resizes-content`, so Chrome on Android shrinks the layout viewport for the on-screen keyboard; Safari ignores the extra directive
-- restrictive `Content-Security-Policy` meta tag
+- restrictive `Content-Security-Policy` meta tag: the production policy in the build, the development policy under the dev server
 - shared Open Graph and Twitter image metadata
 - manifest and icon links
 - stylesheet link to `/src/styles.css`, which Vite fingerprints in production
@@ -411,6 +411,7 @@ Build-step details:
 - `vite.config.mjs` uses `transformIndexHtml` to inject shared and page-specific head metadata from `site.config.mjs`.
 - `vite.config.mjs` derives `build.rollupOptions.input` from the same page registry used for metadata.
 - `test/build.test.js` verifies that built HTML pages receive generated metadata, that the source marker is removed from `dist/`, that the stylesheet is fingerprinted, and that the Netlify CSP header remains aligned with the shared CSP string from `site.config.mjs`.
+- `site.config.mjs` exports two policies. `contentSecurityPolicy` is the production string, with `connect-src 'self' https:` so the page can reach the link resolver the user chose. `developmentContentSecurityPolicy` is the same string with `http://localhost:* http://127.0.0.1:*` appended to `connect-src`, for the fake resolver on `http://localhost:8787`. The dev server is not exempt from the meta tag: `appHeadPlugin()` runs its HTML transform in dev too, so `renderHeadTags(page, { development })` picks the development string when Vite signals the dev server through `context.server`, and the production string otherwise. `dist/` and the Netlify header carry the production string only; `test/build.test.js` asserts the built HTML contains neither `localhost` nor `127.0.0.1`, and calls the exported plugin's handler with and without a `server` on the context. Checked on 2026-10-18 by fetching the dev page and the built page: they carry the two different strings
 
 ### `src/sw-template.js` and `dist/sw.js`
 
@@ -428,7 +429,8 @@ Current behavior:
 - deletes old versioned caches on activate
 - claims clients after activation
 - listens for `{ type: "SKIP_WAITING" }`
-- serves cached GET responses first
+- returns early from the fetch handler, before `caches.match`, for any request whose origin is not `self.location.origin`, so a call to the link resolver goes straight to the network without waking the cache. The same-origin check that used to sit on the cache write is now this early return
+- serves cached same-origin GET responses first
 - caches successful same-origin GET responses after network fetches
 
 ### `public/manifest.webmanifest`
@@ -448,10 +450,10 @@ Current security-relevant measures in the codebase:
 - stored history is treated as untrusted input
 - user content is rendered through safe DOM APIs
 - external links use `noopener noreferrer`
-- CSP disallows remote scripts, objects, and forms
+- CSP disallows remote scripts, objects, and forms. `connect-src` is `'self' https:`, widened from `'self'` on 2026-10-18 so the page can reach the link resolver the user chose in settings, whose host cannot be known ahead of time. `script-src`, `style-src`, `img-src`, `object-src`, `base-uri`, and `form-action` are unchanged, so under `script-src 'self'` the loosening only matters to code the user already chose to run. CSP and CORS are two different gates on the same request: CSP is the policy the page imposes on itself, CORS is the resolver's allow list of origins that may read its answers. The dev server injects a development policy that also allows `http://localhost:*` and `http://127.0.0.1:*`; it never reaches `dist/`
 - the HTML CSP meta tag is generated from `site.config.mjs`, and `test/build.test.js` asserts the Netlify response header matches the same policy string
 - the service worker only writes successful same-origin GET responses into cache
-- the resolver endpoint, token included, is stored in plain text in IndexedDB like history; the settings help text says so. Resolver requests carry no credentials and no custom headers, and a response is used only after its `url` parsed as `http(s)` and its `meta` went through the same caps and cleaning that loaded history gets. The page's `connect-src 'self'` has not changed yet; the widening to `https:` that lets the browser reach a resolver belongs to thread B of the resolver plan, so today the settings check would be blocked by the CSP in the built app
+- the resolver endpoint, token included, is stored in plain text in IndexedDB like history; the settings help text says so. Resolver requests carry no credentials and no custom headers, and a response is used only after its `url` parsed as `http(s)` and its `meta` went through the same caps and cleaning that loaded history gets
 
 ## Validation status and gaps
 
@@ -465,7 +467,7 @@ Current automated coverage:
 - settings page controller behavior, including settings-read fallback, loading-state clearing, and the resolver field with its validation, messages, busy state, and writes, in [`../test/settings.test.js`](../test/settings.test.js)
 - history `meta` loading, de-duplication inheritance, late attachment, title rendering, the URL-only share payload, and the manifest refresh on start in [`../test/app.test.js`](../test/app.test.js)
 - import safety, startup history loading, malformed history fallback, history expiry pruning, history de-duplication, history limit enforcement, clipboard URL/text cleaning, unchanged-input status, unexpected clipboard failure handling, the transformation display with its transitionend and timeout endings, hold, cancellation, and reduced-motion branch, the refused write-back Copy fallback with the output selection, the paste target in idle and after a clean, the hint when `readText` is unavailable, document paste including whitespace-only pastes, drop sources, responsive history ordering, saved-link share/fallback behavior, PWA update button states, and the control in update mode for [`../src/app.js`](../src/app.js) in [`../test/app.test.js`](../test/app.test.js)
-- build output, generated service worker, generated HTML head metadata, and Netlify CSP alignment checks in [`../test/build.test.js`](../test/build.test.js)
+- build output, generated service worker including its cross-origin early return, generated HTML head metadata, the production and development CSP strings, and Netlify CSP alignment checks in [`../test/build.test.js`](../test/build.test.js)
 
 Current gaps:
 
