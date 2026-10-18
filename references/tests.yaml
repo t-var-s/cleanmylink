@@ -977,6 +977,27 @@ manual_verified:
     observed: same results as iOS, all green. Chromium accepts a promise-valued ClipboardItem, so the single-write path needs no two-write fallback there
     status: the spike is retired after this run; the decision is taken and Firefox is not covered on purpose
 
+  - id: browser-settings-fake-resolver
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-10-18
+    build: 3f21c79 plus the fake resolver
+    device: headless Chromium at 1280x720, http://127.0.0.1:5173
+    setup:
+      - start the app with npm run dev
+      - start the fake resolver with npm run resolver
+      - open http://127.0.0.1:5173/settings.html
+    steps:
+      - fill the Link resolver field with http://localhost:8787/?token=wrong and click the save button
+      - fill the field with http://localhost:8787/?token=dev and click the save button
+      - open the settings page again
+    expected:
+      - the wrong token keeps the page, keeps the attempt in the field, and shows "The resolver rejected the token." under it
+      - the right token navigates to / and the resolver logs a 200 manifest request for the check and another for the refresh on app start
+      - the field shows http://localhost:8787/?token=dev on return
+      - the console shows no Content-Security-Policy report
+    observed: as expected; the only console message was the headless view-transition abort already listed under gaps
+
 known_failures:
   - id: ios-keyboard-gap
     observed_on: 2026-10-05
@@ -1003,5 +1024,5 @@ gaps:
   - service worker registration, update lifecycle, and offline cache reuse are still covered by manual browser verification rather than automated browser tests
   - the browser-* playwright-cli entries above were rewritten for the paste target on 2026-10-07 and have not been re-run against it; the unit tests and a 390x844 and 1280x800 screenshot pass of the idle, hold, Copy, and update states are what covers them today
   - "settings page with the keyboard open on the iPhone: the resolver field is the first text input in the app. Check the layout, the focus ring, and interactive-widget=resizes-content when the field is focused, and that Safari does not zoom into the 16px field"
-  - "settings page resolver field against a real resolver: the three error messages, the checking label, and the saved endpoint showing again after a return to settings. Until a server with an https endpoint exists, the only live check is thread B's fake resolver on http://localhost:8787"
+  - "settings page resolver field against a live https endpoint: the three error messages, the checking label, and the saved endpoint showing again after a return to settings have only been exercised against the fake resolver on http://localhost:8787, under the development CSP. Until a server with an https endpoint exists, the production CSP's connect-src 'self' https: has not carried a real resolver request"
   - "history titles on a device: a titled entry clamped to two lines with the URL beneath it, on both layouts, once a resolver attaches meta. Until then only hand-written entries in IndexedDB show the rendering"

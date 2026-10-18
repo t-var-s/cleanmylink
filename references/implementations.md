@@ -48,6 +48,7 @@ The hero panel's height follows its content: the status wraps to one line or fiv
 - [`../public/assets/`](../public/assets): stable-path install icons, social preview image, and other public assets copied to `dist/assets/`
 - [`../src/assets/`](../src/assets): source assets imported by bundled CSS, such as local fonts
 - [`../scripts/generate-sw.js`](../scripts/generate-sw.js): post-build service worker generator that writes `dist/sw.js`
+- [`../scripts/fake-resolver.mjs`](../scripts/fake-resolver.mjs): development-only fake link resolver on `http://localhost:8787` that serves the `contract/` fixtures, with `--delay`, `--fail`, and `--token` flags
 - [`../vite.config.mjs`](../vite.config.mjs): Vite config with explicit `dist` output and the head plugin that picks the development CSP under the dev server
 - [`../netlify.toml`](../netlify.toml): Netlify build command, publish directory, and cache/security headers
 - [`../test/transforms.test.js`](../test/transforms.test.js): Node test suite for transform behavior
@@ -133,7 +134,7 @@ The client for the optional link resolver, a service the user runs and pastes in
 
 Requests are `GET` with no custom headers, `credentials: "omit"`, `cache: "no-store"`, and `redirect: "error"`, so they stay CORS simple requests with no preflight. Timeouts come from `AbortSignal.timeout`; a caller's signal is combined with it through `AbortSignal.any` where available, and through an `AbortController` otherwise. `response.url` is returned as the parsed `href`; a response whose `url` is missing, not a string, or not `http(s)` is discarded whole, and `expanded` is coerced to boolean.
 
-The fixtures in `contract/` are `{ name, note, request: { url }, upstream: [...], response: { status, body } }`. `request.url` is `null` for the manifest; `request.token` and `request.method` appear only on the error cases that need them; `delayMs` on an upstream entry is for the fake upstream. The client reads `request` and `response` only. There are 18: the manifest, a listed host with a plain 301 chain, a listed host answering with a meta refresh, a listed host the resolver cannot expand, an unlisted host with meta only, a non-HTML destination, a chain over the hop limit, a hop into a private address, a `javascript:` `Location`, one fixture per error status (400, 401, 405, 413, 429, 502, 504, with 403 being the private-address case), a page with an ISO-8859-1 `<meta charset>`, and a page whose `<head>` is cut by the 64 KB cap. `test/resolver.test.js` serves them through a fake `fetch` keyed on the `url` parameter, which is also the shape of thread B's fake resolver.
+The fixtures in `contract/` are `{ name, note, request: { url }, upstream: [...], response: { status, body } }`. `request.url` is `null` for the manifest; `request.token` and `request.method` appear only on the error cases that need them; `delayMs` on an upstream entry is for the fake upstream. The client reads `request` and `response` only. There are 18: the manifest, a listed host with a plain 301 chain, a listed host answering with a meta refresh, a listed host the resolver cannot expand, an unlisted host with meta only, a non-HTML destination, a chain over the hop limit, a hop into a private address, a `javascript:` `Location`, one fixture per error status (400, 401, 405, 413, 429, 502, 504, with 403 being the private-address case), a page with an ISO-8859-1 `<meta charset>`, and a page whose `<head>` is cut by the 64 KB cap. `test/resolver.test.js` serves them through a fake `fetch` keyed on the `url` parameter, and `scripts/fake-resolver.mjs` serves them over HTTP the same way.
 
 ### `src/diff.js`
 
@@ -504,6 +505,16 @@ Run tests:
 ```bash
 npm test
 ```
+
+Fake resolver for the link resolver flow:
+
+```bash
+npm run resolver -- --delay 2500 --fail 0.5 --token dev
+```
+
+`scripts/fake-resolver.mjs` listens on `http://localhost:8787` and serves the `contract/` fixtures: the manifest for a request without `url`, each fixture's recorded response when `url` equals its `request.url`, and for any other `url` an unlisted-host answer with a made-up title, so every link gains a title during development. The fixtures that carry a `request.token` or `request.method` describe the server's own checks and are not matched by `url`; the token check answers `401` with the `error-bad-token` body, a method other than `GET`, `HEAD`, or `OPTIONS` answers `405`, a `url` that is not `http(s)` answers `400`, and a `url` over 8 KB answers `413`. `--delay <ms>` waits before every resolve answer, not the manifest, so the settings check stays quick; `--fail <rate>` answers `502` with the `error-upstream` body at that rate; `--token <value>` sets the expected token, `dev` by default. Every response carries `Cache-Control: no-store`, `Content-Type: application/json; charset=utf-8`, `X-Content-Type-Options: nosniff`, and `Access-Control-Allow-Origin` with `Vary: Origin` for `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, and `http://127.0.0.1:4173`; `OPTIONS` answers `204` with `Access-Control-Allow-Methods: GET`. The log line is the method, the status, the hostname of `url` or `manifest`, and the elapsed time, never the query string, which would hold the token and every link. The endpoint to paste into settings is `http://localhost:8787/?token=dev`; the dev server's development CSP is what lets the page reach it.
+
+Verified on 2026-10-18 from the dev server at `http://127.0.0.1:5173/settings.html` in headless Chromium through playwright-cli: saving `http://localhost:8787/?token=wrong` keeps the page, keeps the attempt in the field, and shows `The resolver rejected the token.`; saving `http://localhost:8787/?token=dev` navigates to `/`, the resolver logs the manifest request of the check and a second one from the refresh on app start, and the endpoint shows again on return to settings.
 
 When a local browser session is stuck on stale cached assets, run this in the devtools console:
 
