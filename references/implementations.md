@@ -282,6 +282,8 @@ With a resolver set, `input.clean()` forks after the offline clean. The offline 
 - Under reduced motion the awaited path shows `Expanding short link...` with nothing rendered and finishes at once when the outcome lands, like any clean
 - The transformation display shows one diff, from the pasted text to the clipboard outcome, once the outcome is known. A two-step display, short link to long link and then the junk striking out, is a possible later iteration
 
+Verified on 2026-10-18 in headless Chromium through playwright-cli against the dev server and the fake resolver, with the paste target and a clipboard seeded through `writeText`: with `--delay 2500` a `bit.ly` link showed `Expanding short link...` with the pasted text in the output, then `All clear!` with the diff to `https://www.example.com/article?id=42`, the title in history, and the expanded URL on the clipboard; with `--delay 4000` the offline `bit.ly` link went to the clipboard at 3 s and the title attached to that entry at 4 s while the display finished on its own; with `--fail 1` a `t.co` link fell back at once with no sign of the resolver beyond the browser's own network log line for the 502; and an unlisted `example.net` link was written at once and gained its made-up title in place 1.5 s later. The entries are `browser-resolver-*-desktop` in `tests.yaml`. iOS with a real network hop, macOS Safari, and Firefox remain listed gaps.
+
 The resolver's own repository does not exist yet; the backend plan in `references/plans/` is the authority on the contract, and `contract/` is what both sides test against.
 
 ### Settings

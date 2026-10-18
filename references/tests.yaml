@@ -1042,6 +1042,75 @@ manual_verified:
       - the console shows no Content-Security-Policy report
     observed: as expected; the only console message was the headless view-transition abort already listed under gaps
 
+  - id: browser-resolver-awaited-desktop
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-10-18
+    build: ed24ee5
+    device: headless Chromium at 1280x800, http://127.0.0.1:5173, fake resolver with --delay 2500
+    setup:
+      - start the app with npm run dev and the fake resolver with npm run resolver -- --delay 2500
+      - save http://localhost:8787/?token=dev on the settings page and grant clipboard-read and clipboard-write
+      - write https://bit.ly/3abc?utm_source=newsletter to the clipboard
+    steps:
+      - click the paste target and sample the status, the stage, the output, the history, and the clipboard at about 0, 1.5, 2.7, 3.4, 4, and 5.5 s
+    expected:
+      - the status reads "Expanding short link..." with the pasted link sitting in the output as plain text while the resolver answers
+      - at the answer the status becomes "All clear!", the output shows one diff from the pasted link to https://www.example.com/article?id=42, the history entry appears under that URL with the title "An article about links", and the clipboard holds the expanded URL
+      - the hold shows the expanded URL, then the target returns
+      - the console shows no error
+    observed: as expected; the resolver logged the bit.ly request at 2504 ms and the diff was on screen at 2.7 s
+
+  - id: browser-resolver-fallback-desktop
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-10-18
+    build: ed24ee5
+    device: headless Chromium at 1280x800, http://127.0.0.1:5173, fake resolver with --delay 4000
+    setup:
+      - as browser-resolver-awaited-desktop, with --delay 4000
+    steps:
+      - click the paste target with the same bit.ly link and sample at about 0, 2.8, 3.3, 3.8, 4.5, and 5.5 s
+    expected:
+      - the status reads "Expanding short link..." until the 3 s decision
+      - at 3 s the status becomes "All clear!", the diff strikes only utm_source, the clipboard holds https://bit.ly/3abc, and the entry is saved under that URL without a title
+      - at 4 s the title "An article about links" attaches to the bit.ly entry in place while the stage finishes on its own, and the clipboard is left alone
+      - the console shows no error
+    observed: as expected; the resolver logged the request at 4004 ms and the title was on the bit.ly entry at 4.5 s
+
+  - id: browser-resolver-failure-desktop
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-10-18
+    build: ed24ee5
+    device: headless Chromium at 1280x800, http://127.0.0.1:5173, fake resolver with --fail 1
+    setup:
+      - as browser-resolver-awaited-desktop, with --fail 1
+      - write https://t.co/AbC123?utm_source=x to the clipboard
+    steps:
+      - click the paste target and sample at about 0.2, 0.8, 1.5, and 2.7 s
+    expected:
+      - the 502 falls back at once; "Expanding short link..." is on screen for the round trip only, the status reads "All clear!", the diff strikes utm_source, the clipboard holds https://t.co/AbC123, and the entry has no title
+      - the app logs no error
+    observed: "as expected; the only console error was Chromium's own \"Failed to load resource: 502\" line for the resolver response, which is the browser's network log and not the app's"
+
+  - id: browser-resolver-background-desktop
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-10-18
+    build: ed24ee5
+    device: headless Chromium at 1280x800, http://127.0.0.1:5173, fake resolver with --delay 1500
+    setup:
+      - as browser-resolver-awaited-desktop, with --delay 1500
+      - write https://example.net/report?utm_source=x&fbclid=1&page=2, an unlisted host with no fixture, to the clipboard
+    steps:
+      - click the paste target and sample at about 0.2, 1, 2.1, and 2.8 s
+    expected:
+      - the status goes straight to "All clear!", the clipboard holds https://example.net/report?page=2 before the resolver answers, and the entry is saved without a title
+      - after the resolver's delay the made-up title attaches to the entry in place, with the order kept
+      - the console shows no error
+    observed: as expected; the title "Made-up title for example.net/report" was on the entry at 2.1 s
+
 known_failures:
   - id: ios-keyboard-gap
     observed_on: 2026-10-05
