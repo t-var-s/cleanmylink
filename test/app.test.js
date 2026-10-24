@@ -312,6 +312,7 @@ function createAppDocument() {
     ".clean-button-label": new FakeElement("SPAN"),
     "#clean-output": new FakeElement("OUTPUT"),
     ".clean-stage": new FakeElement(),
+    ".hero-copy": new FakeElement(),
     ".app-panel-hero": new FakeElement(),
     ".history-section": new FakeElement("SECTION"),
     "#history-list": new FakeElement("UL"),
@@ -1483,23 +1484,16 @@ test("app switches PWA update actions between offline retry and online activatio
   assert.deepEqual(postedMessages, [{ type: "SKIP_WAITING" }]);
 });
 
-test("app eases the hero panel between heights around a status change and keeps the history bottom in view", async () => {
-  const { app, documentObject } = createHarness({
-    historyEntries: [{ url: "https://example.com/a", timestamp: Date.now() }]
-  });
-  const panel = documentObject.querySelector(".app-panel-hero");
-  const section = documentObject.querySelector(".history-section");
-  const status = documentObject.querySelector("#status-message");
-  const animations = [];
-  // The rect is the height on screen, which an easing may be moving; the
-  // natural height is what the content needs after the change.
-  let rectHeight = 300;
-  let naturalHeight = 300;
-
-  panel.getBoundingClientRect = () => ({ height: rectHeight });
-  Object.defineProperty(panel, "offsetHeight", { get: () => naturalHeight });
-  panel.animate = (keyframes, options) => {
+// A double for the Web Animations API on one element: its rect is the height
+// on screen, which an easing may be moving, and `natural` is what the
+// content needs once it has changed. The test flips `changed` around a
+// change to tell the two reads apart.
+function easingDouble(element, animations) {
+  const double = { rect: 0, natural: 0, changed: false };
+  element.getBoundingClientRect = () => ({ height: double.changed ? double.natural : double.rect });
+  element.animate = (keyframes, options) => {
     const animation = {
+      element,
       keyframes,
       options,
       cancelled: false,
@@ -1510,55 +1504,154 @@ test("app eases the hero panel between heights around a status change and keeps 
     animations.push(animation);
     return animation;
   };
+  return double;
+}
+
+test("app eases the hero copy between heights around a status change and keeps the history bottom in view", async () => {
+  const { app, documentObject } = createHarness({
+    historyEntries: [{ url: "https://example.com/a", timestamp: Date.now() }]
+  });
+  const copy = documentObject.querySelector(".hero-copy");
+  const panel = documentObject.querySelector(".app-panel-hero");
+  const section = documentObject.querySelector(".history-section");
+  const status = documentObject.querySelector("#status-message");
+  const animations = [];
+  const heights = easingDouble(copy, animations);
+  let text = status.textContent;
+  Object.defineProperty(status, "textContent", {
+    get: () => text,
+    set: (value) => {
+      text = value;
+      heights.changed = true;
+    }
+  });
+  panel.animate = () => {
+    throw new Error("the panel itself is not eased");
+  };
   section.scrollHeight = 500;
   section.clientHeight = 200;
 
   await app.init();
   assert.equal(animations.length, 0);
 
-  naturalHeight = 120;
+  Object.assign(heights, { rect: 300, natural: 120, changed: false });
   app.ui.setStatus("success");
 
   assert.equal(status.textContent, "All clear!");
   assert.equal(status.classes.has("is-swapping"), true);
   assert.equal(animations.length, 1);
   assert.deepEqual(animations[0].keyframes, [{ height: "300px" }, { height: "120px" }]);
-  assert.equal(animations[0].options.duration, app.config.panelResizeMs);
-  assert.equal(panel.classes.has("is-resizing"), true);
-  assert.equal(app.state.panelAnimation, animations[0]);
+  assert.equal(animations[0].options.duration, app.config.heightEaseMs);
+  assert.equal(animations[0].options.delay, 0);
+  assert.equal(copy.classes.has("is-resizing"), true);
+  assert.equal(panel.classes.has("is-resizing"), false);
+  assert.equal(app.state.heightAnimations.get(copy), animations[0]);
   assert.equal(section.scrollTop, 500);
 
   animations[0].onfinish();
   assert.equal(animations[0].cancelled, true);
-  assert.equal(panel.classes.has("is-resizing"), false);
-  assert.equal(app.state.panelAnimation, null);
+  assert.equal(copy.classes.has("is-resizing"), false);
+  assert.equal(app.state.heightAnimations.size, 0);
 
-  rectHeight = 120;
+  Object.assign(heights, { rect: 120, natural: 120, changed: false });
   app.ui.setStatus("success");
   assert.equal(animations.length, 1);
 
-  naturalHeight = 200;
+  Object.assign(heights, { rect: 120, natural: 200, changed: false });
   app.ui.setStatus("empty");
   assert.deepEqual(animations[1].keyframes, [{ height: "120px" }, { height: "200px" }]);
 
-  rectHeight = 150;
-  naturalHeight = 260;
+  Object.assign(heights, { rect: 150, natural: 260, changed: false });
   app.ui.setStatus("blocked");
   assert.equal(animations.length, 3);
   assert.equal(animations[1].cancelled, true);
   assert.deepEqual(animations[2].keyframes, [{ height: "150px" }, { height: "260px" }]);
-  assert.equal(app.state.panelAnimation, animations[2]);
+  assert.equal(app.state.heightAnimations.get(copy), animations[2]);
 });
 
-test("app changes the hero panel without easing under reduced motion", async () => {
+test("app eases the output from the box it replaces, through the collapse, and the stage back to the target", async () => {
+  const { app, documentObject, clock } = createHarness({
+    clipboardText: "https://example.com/path?utm_source=newsletter&keep=1"
+  });
+  const output = documentObject.querySelector("#clean-output");
+  const stage = documentObject.querySelector(".clean-stage");
+  const button = documentObject.querySelector("#clean-button");
+  const animations = [];
+  easingDouble(output, animations);
+  easingDouble(stage, animations);
+  // The stage row is the target's box while the output is hidden and the
+  // output's box otherwise; the output's own height is that of its text,
+  // which the end styles of the collapse bring down to the clean line.
+  const heights = { target: 60, text: 100, collapsed: 60 };
+  output.getBoundingClientRect = () => ({
+    height: output.hidden ? 0 : output.classes.has("is-animating") ? heights.collapsed : heights.text
+  });
+  stage.getBoundingClientRect = () => ({ height: output.hidden ? heights.target : heights.text });
+  output.offsetWidth = 320;
+  const measuring = [];
+  const toggle = output.classList.toggle;
+  output.classList.toggle = (name, force) => {
+    if (name === "is-animating" && force) {
+      measuring.push(output.classes.has("is-measuring"));
+    }
+    return toggle(name, force);
+  };
+
+  await app.init();
+  await button.dispatchEvent({ type: "click" });
+
+  // The reveal: the output takes the target's height and grows to its text.
+  assert.equal(output.hidden, false);
+  assert.equal(stage.dataset.state, "cleaning");
+  assert.equal(animations.length, 1);
+  assert.equal(animations[0].element, output);
+  assert.deepEqual(animations[0].keyframes, [{ height: "60px" }, { height: "100px" }]);
+  assert.equal(output.classes.has("is-resizing"), true);
+  assert.equal(stage.classes.has("is-resizing"), false);
+
+  // The collapse: the end height is measured with the transitions off and
+  // taken back, then the output eases to it on the transition's clock.
+  await clock.advance(app.config.revealHoldMs);
+  assert.deepEqual(measuring, [true, false]);
+  assert.equal(output.classes.has("is-measuring"), false);
+  assert.equal(output.classes.has("is-animating"), true);
+  assert.equal(animations.length, 2);
+  assert.equal(animations[0].cancelled, true);
+  assert.equal(animations[1].element, output);
+  assert.deepEqual(animations[1].keyframes, [{ height: "100px" }, { height: "60px" }]);
+  assert.equal(animations[1].options.delay, app.config.tokenCollapseDelayMs);
+  assert.equal(animations[1].options.duration, app.config.tokenCollapseMs);
+
+  // The hold: the clean line renders at the height the collapse reached.
+  heights.text = 60;
+  await output.dispatchEvent({ type: "transitionend", propertyName: "font-size" });
+  assert.equal(stage.dataset.state, "done");
+  assert.equal(animations.length, 2);
+
+  // The reset: the target is back before the stage row is measured, so the
+  // row eases from the output's height to the target's and no lower.
+  heights.text = 90;
+  await clock.advance(app.config.resultHoldMs);
+  assert.equal(output.hidden, true);
+  assert.equal(stage.dataset.state, "idle");
+  assert.equal(animations.length, 3);
+  assert.equal(animations[2].element, stage);
+  assert.deepEqual(animations[2].keyframes, [{ height: "90px" }, { height: "60px" }]);
+  assert.equal(stage.classes.has("is-resizing"), true);
+
+  animations[2].onfinish();
+  assert.equal(stage.classes.has("is-resizing"), false);
+  assert.equal(app.state.heightAnimations.size, 0);
+});
+
+test("app changes the hero copy without easing under reduced motion", async () => {
   const { app, documentObject } = createHarness({ reducedMotion: true });
-  const panel = documentObject.querySelector(".app-panel-hero");
+  const copy = documentObject.querySelector(".hero-copy");
   const status = documentObject.querySelector("#status-message");
   let calls = 0;
 
-  panel.getBoundingClientRect = () => ({ height: 300 });
-  panel.offsetHeight = 120;
-  panel.animate = () => {
+  copy.getBoundingClientRect = () => ({ height: calls ? 120 : 300 });
+  copy.animate = () => {
     calls += 1;
     return {};
   };
@@ -1569,7 +1662,7 @@ test("app changes the hero panel without easing under reduced motion", async () 
   assert.equal(calls, 0);
   assert.equal(status.textContent, "All clear!");
   assert.equal(status.classes.has("is-swapping"), false);
-  assert.equal(panel.classes.has("is-resizing"), false);
+  assert.equal(copy.classes.has("is-resizing"), false);
 });
 
 test("app marks the first history render as entering and only the newest entry after a clean", async () => {

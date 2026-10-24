@@ -262,9 +262,21 @@ body {
     status-pulse 520ms ease;
 }
 
-/* While the panel eases between two heights its content is clipped. */
-.app-panel-hero.is-resizing {
+/* A block that eases between two heights keeps its rows at their natural
+   size and clips the rest, so the panel, at its automatic height, follows
+   the block and the content after it slides instead of being cut. */
+.hero-copy {
+  align-content: start;
+}
+
+.hero-copy.is-resizing,
+.clean-stage.is-resizing,
+.clean-output.is-resizing {
   overflow: hidden;
+}
+
+.clean-stage.is-resizing {
+  align-items: flex-start;
 }
 
 .clean-stage {
@@ -338,6 +350,12 @@ body {
 .clean-output.is-animating .tok-added {
   font-size: 1em;
   opacity: 1;
+}
+
+/* The end of the collapse is measured ahead of it with the transitions off. */
+.clean-output.is-measuring .tok-removed,
+.clean-output.is-measuring .tok-added {
+  transition: none;
 }
 
 .app-panel-hero.is-dragover {

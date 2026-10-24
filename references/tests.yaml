@@ -417,16 +417,20 @@ automated:
       - a drop falls back to text/plain
       - drops carrying only files are left to the browser
 
-  - id: app-panel-easing
+  - id: app-height-easing
     type: unit
     file: test/app.test.js
     command: npm test
     covers:
-      - a status change eases the hero panel from its on-screen height to the new content height through panel.animate with config.panelResizeMs, adds is-resizing, and marks the status is-swapping
+      - a status change eases the hero copy block, not the panel, from its on-screen height to the new content height through element.animate with config.heightEaseMs, adds is-resizing to it, and marks the status is-swapping
       - the history section's scrollTop is pinned to its scrollHeight through the easing on mobile
-      - the easing's finish cancels the animation, removes is-resizing, and clears state.panelAnimation
+      - the easing's finish cancels the animation, removes is-resizing, and clears the block from state.heightAnimations
       - a change that leaves the height alone starts no animation
       - a change during an easing cancels it and starts the next from the on-screen height
+      - the reveal eases the output from the stage row's height, the target's box, to the height of the pasted text
+      - the collapse measures the output's end height under is-measuring, takes the measurement back before is-animating goes on, and eases the output to it with config.tokenCollapseDelayMs and config.tokenCollapseMs
+      - rendering the clean string for the hold at the height the collapse reached starts no animation
+      - the reset eases the stage row from the output's height to the target's, measured with the target already back in the idle state
       - under reduced motion the content changes with no animation, no is-resizing, and no is-swapping
 
   - id: app-history-entrance
@@ -917,7 +921,9 @@ manual_verified:
       - capture frames at 0, 60, 130, 220, 1250, 1350, and 1450 ms after the click
       - repeat at 1280x800 with a youtube.com link and capture frames at 0, 90, 450, and 1350 ms
     expected:
-      - the panel height moves through intermediate values on the way to "All clear!" with the output shown, and again on the way back to the target, never snapping between two frames except for the first frame after the click
+      - the panel height moves through intermediate values on the way to "All clear!" with the output shown, through the token collapse, and again on the way back to the target, never snapping between two frames except for the first frame after the click
+      - the credit under the stage stays inside the panel in every frame, on the first paste from the default status and on a second paste from "All clear!"
+      - the output box grows from the target's box to the pasted text with its border whole, and shrinks in one move while the junk collapses
       - on mobile the gap under the newest history entry is 0 in every frame after the first, so it never slides under the panel
       - the status text fades in rather than cutting, and the newest history entry fades in from below on mobile and from the right on desktop while the older entries stay still
       - the console shows no error
@@ -951,7 +957,7 @@ manual_verified:
       - make the first writeText call reject with a NotAllowedError DOMException and paste the URL again
     expected:
       - the first frame after the paste already shows the empty target, "All clear!", and the output hidden, with no reveal and no token animation
-      - the panel changes height at once, with no is-resizing class and no status fade
+      - the panel changes height at once, with no is-resizing class on any block and no status fade
       - the end state matches the end state of the animated run
       - the refused write-back shows "Copy" beside the selected clean URL in the output within 100 ms
       - the console shows no error

@@ -28,7 +28,12 @@ export function createApp({
       revealHoldMs: 300,
       animationTimeoutMs: 450,
       resultHoldMs: 500,
-      panelResizeMs: 240,
+      heightEaseMs: 240,
+      // The token collapse is a CSS transition on font-size; the output box
+      // eases its height on the same clock so the panel shrinks in one move
+      // instead of a line at a time.
+      tokenCollapseDelayMs: 120,
+      tokenCollapseMs: 240,
       // A listed short link waits this long for the resolver before the
       // offline result goes to the clipboard; the request itself runs on.
       resolveDecisionMs: 3000,
@@ -62,6 +67,7 @@ export function createApp({
       buttonLabel: documentObject.querySelector(".clean-button-label"),
       output: documentObject.querySelector("#clean-output"),
       stage: documentObject.querySelector(".clean-stage"),
+      heroCopy: documentObject.querySelector(".hero-copy"),
       heroPanel: documentObject.querySelector(".app-panel-hero"),
       historySection: documentObject.querySelector(".history-section"),
       historyList: documentObject.querySelector("#history-list"),
@@ -83,7 +89,7 @@ export function createApp({
       isReloadingForUpdate: false,
       historyEntries: [],
       historyRendered: false,
-      panelAnimation: null,
+      heightAnimations: new Map(),
       enabledTransforms: sharedTransforms.defaultEnabledTransforms,
       resolverSettings: getDefaultResolverSettings(),
       manifestRefresh: null,
@@ -424,10 +430,10 @@ export function createApp({
       },
 
       setStatusText(text) {
-        const { status } = app.elements;
+        const { status, heroCopy } = app.elements;
         const changed = status.textContent !== text;
 
-        app.ui.resizePanel(() => {
+        app.ui.easeHeight(heroCopy, () => {
           status.textContent = text;
         });
 
@@ -449,16 +455,19 @@ export function createApp({
         element.classList.toggle(className, true);
       },
 
-      // Runs a change that moves the hero panel's edge, such as a new status
-      // or the output appearing, and eases the panel between the two heights
-      // instead of letting it snap. The change itself always happens; the
-      // easing is skipped without the Web Animations API or under reduced
-      // motion, and a change during an easing continues from its current
-      // height.
-      resizePanel(mutate) {
-        const panel = app.elements.heroPanel;
+      // Runs a change that moves a block's bottom edge, such as a new status
+      // or the output appearing, and eases that block between the two heights
+      // instead of letting it snap. The hero panel keeps its automatic height
+      // and follows the block, so the content after it slides and is never
+      // clipped. The change itself always happens; the easing is skipped
+      // without the Web Animations API or under reduced motion, and a change
+      // during an easing continues from its current height. `from` and `to`
+      // replace the measured heights when the caller knows better, as when
+      // the block is hidden before the change or settles through a transition
+      // after it.
+      easeHeight(element, mutate, { from, to, duration, delay = 0 } = {}) {
         const canAnimate =
-          typeof panel?.animate === "function" &&
+          typeof element?.animate === "function" &&
           !app.stage.prefersReducedMotion();
 
         if (!canAnimate) {
@@ -466,37 +475,41 @@ export function createApp({
           return;
         }
 
-        const before = panel.getBoundingClientRect().height;
-        app.ui.endPanelResize();
+        const before = from ?? element.getBoundingClientRect().height;
+        app.ui.endEase(element);
         mutate();
-        const after = panel.offsetHeight;
+        const after = to ?? element.getBoundingClientRect().height;
 
         if (!before || !after || Math.abs(after - before) < 1) {
           return;
         }
 
-        panel.classList.toggle("is-resizing", true);
-        const animation = panel.animate(
+        element.classList.toggle("is-resizing", true);
+        const animation = element.animate(
           [{ height: `${before}px` }, { height: `${after}px` }],
-          { duration: app.config.panelResizeMs, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" }
+          {
+            duration: duration ?? app.config.heightEaseMs,
+            delay,
+            easing: "cubic-bezier(0.2, 0.7, 0.2, 1)"
+          }
         );
-        app.state.panelAnimation = animation;
+        app.state.heightAnimations.set(element, animation);
         animation.onfinish = () => {
-          if (app.state.panelAnimation === animation) {
-            app.ui.endPanelResize();
+          if (app.state.heightAnimations.get(element) === animation) {
+            app.ui.endEase(element);
           }
         };
-        app.ui.pinHistoryScroll(animation);
+        app.ui.pinHistoryScroll(animation, delay + (duration ?? app.config.heightEaseMs));
       },
 
-      // The history section changes height on every frame of a panel easing.
-      // On mobile its bottom edge stays against the panel for as long as the
+      // The history section changes height on every frame of an easing. On
+      // mobile its bottom edge stays against the panel for as long as the
       // easing runs; the frame budget bounds the loop whatever the clock does.
-      pinHistoryScroll(animation) {
-        let frames = Math.ceil(app.config.panelResizeMs / 16) + 2;
+      pinHistoryScroll(animation, totalMs) {
+        let frames = Math.ceil(totalMs / 16) + 2;
         const step = () => {
           frames -= 1;
-          if (app.state.panelAnimation !== animation || frames < 0) {
+          if (!app.ui.isEasing(animation) || frames < 0) {
             return;
           }
 
@@ -511,16 +524,26 @@ export function createApp({
         windowObject.requestAnimationFrame(step);
       },
 
-      endPanelResize() {
-        const animation = app.state.panelAnimation;
-        app.state.panelAnimation = null;
+      isEasing(animation) {
+        for (const current of app.state.heightAnimations.values()) {
+          if (current === animation) {
+            return true;
+          }
+        }
+
+        return false;
+      },
+
+      endEase(element) {
+        const animation = app.state.heightAnimations.get(element);
 
         if (!animation) {
           return;
         }
 
+        app.state.heightAnimations.delete(element);
         animation.cancel();
-        app.elements.heroPanel.classList.toggle("is-resizing", false);
+        element.classList.toggle("is-resizing", false);
         app.ui.syncHistoryScroll();
       },
 
@@ -550,7 +573,7 @@ export function createApp({
 
         if (isUpdateMode) {
           app.stage.cancel();
-          app.stage.setState("update");
+          app.stage.clear(() => app.stage.setState("update"));
           app.ui.setStatus(mode === "update" ? "updateAvailable" : "updateOffline");
           return;
         }
@@ -815,25 +838,43 @@ export function createApp({
         app.state.animationTimer = windowObject.setTimeout(app.stage.animate, app.config.revealHoldMs);
       },
 
-      render(segments) {
-        const { output } = app.elements;
-        output.innerHTML = "";
-        output.classList.toggle("is-animating", false);
+      // Puts the segments in the output and shows it in the Cleaning state,
+      // with any further change the caller wants measured along with it. The
+      // output eases to the height of the new text: from the box it replaces
+      // when it was hidden, or from its own height on screen.
+      render(segments, mutate) {
+        const { output, stage } = app.elements;
+        const from = output.hidden ? stage.getBoundingClientRect().height : undefined;
 
-        for (const { text, kind } of segments) {
-          const token = documentObject.createElement("span");
-          token.className = `tok tok-${kind}`;
-          token.textContent = text;
-          output.append(token);
-        }
+        app.ui.easeHeight(output, () => {
+          output.innerHTML = "";
+          output.classList.toggle("is-animating", false);
 
-        app.stage.showOutput(true);
-        app.stage.setState("cleaning");
+          for (const { text, kind } of segments) {
+            const token = documentObject.createElement("span");
+            token.className = `tok tok-${kind}`;
+            token.textContent = text;
+            output.append(token);
+          }
+
+          output.hidden = false;
+          app.stage.setState("cleaning");
+          mutate?.();
+        }, { from });
+        app.layout.scheduleApply();
       },
 
-      showOutput(isVisible) {
-        app.ui.resizePanel(() => {
-          app.elements.output.hidden = !isVisible;
+      // Empties and hides the output, with the state change or mode change
+      // that brings the button back measured along with it, and eases the
+      // stage row from the output's height to the button's.
+      clear(mutate) {
+        const { output, stage } = app.elements;
+
+        app.ui.easeHeight(stage, () => {
+          output.hidden = true;
+          output.innerHTML = "";
+          output.classList.toggle("is-animating", false);
+          mutate?.();
         });
         app.layout.scheduleApply();
       },
@@ -854,12 +895,38 @@ export function createApp({
         const { output } = app.elements;
         // Reading layout commits the starting styles, so the class change transitions.
         void output.offsetWidth;
-        output.classList.toggle("is-animating", true);
+        app.ui.easeHeight(output, () => {
+          output.classList.toggle("is-animating", true);
+        }, {
+          to: app.stage.measureCollapsed(),
+          delay: app.config.tokenCollapseDelayMs,
+          duration: app.config.tokenCollapseMs
+        });
         app.state.isAnimating = true;
         app.state.animationTimer = windowObject.setTimeout(
           app.stage.endAnimation,
           app.config.animationTimeoutMs
         );
+      },
+
+      // The height of the output once the junk is gone, read ahead of the
+      // transition: the end styles are applied with the transitions off,
+      // measured, and taken back before anything is painted. Undefined when
+      // layout cannot be read, as in the unit-test doubles.
+      measureCollapsed() {
+        const { output } = app.elements;
+
+        if (typeof output.getBoundingClientRect !== "function" || !output.offsetWidth) {
+          return undefined;
+        }
+
+        output.classList.toggle("is-measuring", true);
+        output.classList.toggle("is-animating", true);
+        const { height } = output.getBoundingClientRect();
+        output.classList.toggle("is-animating", false);
+        void output.offsetWidth;
+        output.classList.toggle("is-measuring", false);
+        return height;
       },
 
       handleTransitionEnd(event) {
@@ -908,8 +975,7 @@ export function createApp({
           return;
         }
 
-        app.stage.render([{ text: result.output, kind: "same" }]);
-        app.stage.setState("done");
+        app.stage.render([{ text: result.output, kind: "same" }], () => app.stage.setState("done"));
         app.state.animationTimer = windowObject.setTimeout(() => app.input.reset(), app.config.resultHoldMs);
       },
 
@@ -921,9 +987,10 @@ export function createApp({
           return;
         }
 
-        app.stage.render([{ text: output, kind: "same" }]);
-        app.stage.setState("done");
-        app.ui.setPrimaryActionMode("copy");
+        app.stage.render([{ text: output, kind: "same" }], () => {
+          app.stage.setState("done");
+          app.ui.setPrimaryActionMode("copy");
+        });
         app.stage.selectOutput();
       },
 
@@ -934,18 +1001,13 @@ export function createApp({
         }
       },
 
+      // Drops the current result and its timers. The output stays on screen
+      // for the caller to replace or clear.
       cancel() {
         app.stage.clearTimer();
         app.state.isAnimating = false;
         app.state.stageResult = null;
         app.state.stageInput = null;
-
-        // Hiding first lets the panel ease from the output's full height.
-        if (!app.elements.output.hidden) {
-          app.stage.showOutput(false);
-          app.elements.output.innerHTML = "";
-          app.elements.output.classList.toggle("is-animating", false);
-        }
       }
     },
 
@@ -1163,11 +1225,14 @@ export function createApp({
         app.stage.cancel();
 
         if (app.ui.isUpdateMode()) {
+          app.stage.clear();
           return;
         }
 
-        app.ui.setPrimaryActionMode("paste");
-        app.stage.setState("idle");
+        app.stage.clear(() => {
+          app.ui.setPrimaryActionMode("paste");
+          app.stage.setState("idle");
+        });
 
         if (focusTarget) {
           app.input.restoreFocus();
