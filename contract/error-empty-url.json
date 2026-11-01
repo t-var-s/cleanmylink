@@ -1,0 +1,15 @@
+{
+  "name": "error-empty-url",
+  "note": "The url parameter is present but empty. Only an absent url parameter asks for the manifest.",
+  "request": {
+    "url": ""
+  },
+  "upstream": [],
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "bad-url",
+      "message": "url is empty"
+    }
+  }
+}

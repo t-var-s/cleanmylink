@@ -128,8 +128,8 @@ test("every contract fixture parses and carries the shared shape", () => {
 
   assert.ok(manifestFixture);
   assert.equal(manifestFixture.request.url, null);
-  assert.equal(resolveFixtures.length, 7);
-  assert.equal(errorFixtures.length, 10);
+  assert.equal(resolveFixtures.length, 8);
+  assert.equal(errorFixtures.length, 11);
   assert.deepEqual(
     new Set(errorFixtures.map((fixture) => fixture.response.status)),
     new Set(Object.values(errorStatuses))

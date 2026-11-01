@@ -1,0 +1,37 @@
+{
+  "name": "listed-error-destination",
+  "note": "A listed host redirects, then the destination refuses the fetch, as a captcha or bot wall does for datacenter IPs. The redirect is the answer: url is the destination, expanded is true, and there is no meta because the final page answered an error status.",
+  "request": {
+    "url": "https://bit.ly/walled"
+  },
+  "upstream": [
+    {
+      "url": "https://bit.ly/walled",
+      "status": 301,
+      "headers": {
+        "location": "https://www.example.com/walled?id=7"
+      },
+      "body": ""
+    },
+    {
+      "url": "https://www.example.com/walled?id=7",
+      "status": 403,
+      "headers": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Access denied</title></head><body><p>Please verify you are human.</p></body></html>"
+    }
+  ],
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "url": "https://www.example.com/walled?id=7",
+      "expanded": true,
+      "hops": [
+        "https://bit.ly/walled",
+        "https://www.example.com/walled?id=7"
+      ]
+    }
+  }
+}

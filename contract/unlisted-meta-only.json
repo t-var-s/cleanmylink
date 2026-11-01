@@ -1,6 +1,6 @@
 {
   "name": "unlisted-meta-only",
-  "note": "An unlisted host: the request is echoed, expanded is false, hops may be empty, and only meta carries information.",
+  "note": "An unlisted host: the request is echoed, expanded is false, hops holds the request alone, and only meta carries information.",
   "request": {
     "url": "https://www.example.com/article"
   },
@@ -20,7 +20,9 @@
       "version": 1,
       "url": "https://www.example.com/article",
       "expanded": false,
-      "hops": [],
+      "hops": [
+        "https://www.example.com/article"
+      ],
       "meta": {
         "title": "An article about links",
         "description": "How short links hide where they go.",

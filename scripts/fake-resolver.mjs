@@ -90,7 +90,7 @@ function madeUpAnswer(url) {
     version: 1,
     url: url.href,
     expanded: false,
-    hops: [],
+    hops: [url.href],
     meta: {
       title: `Made-up title for ${url.hostname}${page}`,
       description: "Served by scripts/fake-resolver.mjs for a url with no contract fixture.",
