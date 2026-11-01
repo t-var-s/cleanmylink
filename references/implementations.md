@@ -38,7 +38,7 @@ The hero panel's height follows its content: the status wraps to one line or fiv
 - [`../src/transforms.js`](../src/transforms.js): ESM transform registry and shared cleanup logic for URLs and plain text
 - [`../src/diff.js`](../src/diff.js): pure token diff between the text before and after cleaning, used by the transformation display
 - [`../src/resolver.js`](../src/resolver.js): client for the optional link resolver with injected `fetch`: manifest validation, host listing, resolve requests, and the meta normaliser that history reuses
-- [`../contract/`](../contract): one JSON fixture per case of the resolver contract, shared with the resolver repository, with a README on the shape
+- [`../contract/`](../contract): the resolver contract: its README is the contract document, version 1, for anyone building a resolver, and one JSON fixture per case, which a resolver copies and tests against
 - [`../src/app.js`](../src/app.js): app factory and controller for the paste target and the other input sources, the transformation display, clipboard access including the awaited write for short links, the link resolver flow, history persistence, startup history loading state, responsive layout, button states, and service worker update handling
 - [`../src/main.js`](../src/main.js): browser bootstrap entry that starts the app
 - [`../src/storage.js`](../src/storage.js): async storage adapter used by app and settings controllers
@@ -118,7 +118,7 @@ Current default-enabled transforms, in registry order:
 
 ### `src/resolver.js`
 
-The client for the optional link resolver, a service the user runs and pastes into settings. The resolver's own repository holds the service; the contract is version 1 of its manifest and resolve responses, and the fixtures under [`../contract/`](../contract) are the shared reference. Condensed, the client consumes:
+The client for the optional link resolver, a service the user runs and pastes into settings. The contract, version 1 of the manifest and resolve responses, lives in this repository: [`../contract/README.md`](../contract/README.md) and the fixtures beside it. Condensed, the client consumes:
 
 - the manifest, `GET <endpoint>`: `{ "service": "cleanmylink-resolver", "version": 1, "features": [...], "hosts": [...] }`. The client reads `service`, `version`, `features`, and `hosts`
 - a resolve, `GET <endpoint>&url=<encoded>`: `{ "version": 1, "url": "https://…", "expanded": true, "hops": [...], "meta": { "title", "description", "siteName", "canonical" } }`. The client reads `url`, `expanded`, and `meta` and ignores `hops` and unknown fields
@@ -136,7 +136,7 @@ The client for the optional link resolver, a service the user runs and pastes in
 
 Requests are `GET` with no custom headers, `credentials: "omit"`, `cache: "no-store"`, and `redirect: "error"`, so they stay CORS simple requests with no preflight. Timeouts come from `AbortSignal.timeout`; a caller's signal is combined with it through `AbortSignal.any` where available, and through an `AbortController` otherwise. `response.url` is returned as the parsed `href`; a response whose `url` is missing, not a string, or not `http(s)` is discarded whole, and `expanded` is coerced to boolean.
 
-The fixtures in `contract/` are `{ name, note, request: { url }, upstream: [...], response: { status, body } }`. `request.url` is `null` for the manifest; `request.token` and `request.method` appear only on the error cases that need them; `delayMs` on an upstream entry is for the fake upstream. The client reads `request` and `response` only. There are 18: the manifest, a listed host with a plain 301 chain, a listed host answering with a meta refresh, a listed host the resolver cannot expand, an unlisted host with meta only, a non-HTML destination, a chain over the hop limit, a hop into a private address, a `javascript:` `Location`, one fixture per error status (400, 401, 405, 413, 429, 502, 504, with 403 being the private-address case), a page with an ISO-8859-1 `<meta charset>`, and a page whose `<head>` is cut by the 64 KB cap. `test/resolver.test.js` serves them through a fake `fetch` keyed on the `url` parameter, and `scripts/fake-resolver.mjs` serves them over HTTP the same way.
+The fixtures in `contract/` are `{ name, note, request: { url }, upstream: [...], response: { status, body } }`. `request.url` is `null` for the manifest and `""` for a present but empty parameter; `request.token` and `request.method` appear only on the error cases that need them; `delayMs` on an upstream entry is for the fake upstream. The client reads `request` and `response` only. There are 20: the manifest, a listed host with a plain 301 chain, a listed host answering with a meta refresh, a listed host the resolver cannot expand, a listed host whose redirect lands on an error page, which still counts as expanded, an unlisted host with meta only, a non-HTML destination, a chain over the hop limit, a hop into a private address, a `javascript:` `Location`, one fixture per error status (400, 401, 405, 413, 429, 502, 504, with 403 being the private-address case), an empty `url` parameter, a page with an ISO-8859-1 `<meta charset>`, and a page whose `<head>` is cut by the 64 KB cap. `test/resolver.test.js` serves them through a fake `fetch` keyed on the `url` parameter, and `scripts/fake-resolver.mjs` serves them over HTTP the same way.
 
 ### `src/diff.js`
 
@@ -286,7 +286,7 @@ With a resolver set, `input.clean()` forks after the offline clean. The offline 
 
 Verified on 2026-10-18 in headless Chromium through playwright-cli against the dev server and the fake resolver, with the paste target and a clipboard seeded through `writeText`: with `--delay 2500` a `bit.ly` link showed `Expanding short link...` with the pasted text in the output, then `All clear!` with the diff to `https://www.example.com/article?id=42`, the title in history, and the expanded URL on the clipboard; with `--delay 4000` the offline `bit.ly` link went to the clipboard at 3 s and the title attached to that entry at 4 s while the display finished on its own; with `--fail 1` a `t.co` link fell back at once with no sign of the resolver beyond the browser's own network log line for the 502; and an unlisted `example.net` link was written at once and gained its made-up title in place 1.5 s later. The entries are `browser-resolver-*-desktop` in `tests.yaml`. iOS with a real network hop, macOS Safari, and Firefox remain listed gaps.
 
-The resolver's own repository does not exist yet; the backend plan in `references/plans/` is the authority on the contract, and `contract/` is what both sides test against.
+This repository owns the contract: [`../contract/README.md`](../contract/README.md) and its fixtures change here first. The author's own resolver lives in a separate private repository that keeps a copy of the fixtures; anyone else can build one on any platform from the contract document.
 
 ### Settings
 
