@@ -105,6 +105,17 @@ test("built main page keeps a stable heading and a live status region", () => {
   assert.doesNotMatch(html, /<h1 id="status-message"/);
 });
 
+test("built settings page labels the resolver field and shows the endpoint placeholder", () => {
+  const html = readDistFile("settings.html");
+
+  assert.match(html, /<h2 id="settings-resolver-heading">Your link resolver<\/h2>/);
+  assert.match(
+    html,
+    /<input id="settings-resolver-endpoint"[^>]* placeholder="https:\/\/yourendpointgoeshere\?token=xxxxxxx"[^>]* aria-labelledby="settings-resolver-heading"/
+  );
+  assert.doesNotMatch(html, /settings-resolver-help/);
+});
+
 test("Netlify CSP header stays aligned with the shared app policy", () => {
   const netlifyToml = readRootFile("netlify.toml");
   const match = netlifyToml.match(/Content-Security-Policy = "([^"]+)"/);

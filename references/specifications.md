@@ -195,7 +195,7 @@ The app has a page where users can specify what URL transformations are on or of
 
 The app cleans links offline. Two things need a server: expanding short links with an opaque ID, such as `t.co` or `bit.ly`, and reading a page's title for the history list. A link resolver is an optional service the user runs and points the app at. Without one, nothing changes.
 
-The settings page has a `Link resolver` field below the domain transformations, with this help text: `Optional. Paste the address of a resolver you run. It receives every link you clean, expands short links, and adds titles to your history. The address, including its token, is saved on this device.`
+The settings page has a `Your link resolver` field below the domain transformations, with this placeholder text: `https://yourendpointgoeshere?token=xxxxxxx`
 
 - The address is one URL, token included. It must be `https`; `http` is accepted only for an address on the same machine, for development.
 - Saving with the field changed checks the address by fetching the resolver's manifest. On success the address is saved and the user returns to the main page. On failure the previous address stays saved, the field keeps what was typed, the page stays, and a status line under the field shows one of:

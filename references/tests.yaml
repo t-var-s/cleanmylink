@@ -657,6 +657,15 @@ automated:
       - the built main page renders the status as a p with role="status"
       - the status message is no longer the page heading
 
+  - id: build-settings-resolver-field
+    type: build
+    file: test/build.test.js
+    command: npm test
+    covers:
+      - the built settings page heads the resolver section "Your link resolver"
+      - the resolver field is labelled by that heading and carries the placeholder https://yourendpointgoeshere?token=xxxxxxx
+      - the resolver section has no help text
+
   - id: build-netlify-csp-alignment
     type: build
     file: test/build.test.js
@@ -1038,7 +1047,7 @@ manual_verified:
       - start the fake resolver with npm run resolver
       - open http://127.0.0.1:5173/settings.html
     steps:
-      - fill the Link resolver field with http://localhost:8787/?token=wrong and click the save button
+      - fill the Your link resolver field with http://localhost:8787/?token=wrong and click the save button
       - fill the field with http://localhost:8787/?token=dev and click the save button
       - open the settings page again
     expected:
