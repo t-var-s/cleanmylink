@@ -625,7 +625,7 @@ automated:
     covers:
       - dist contains the deployable app files
       - dist contains the settings page
-      - dist excludes references, test, scripts, and src directories
+      - dist excludes references, test, scripts, src, resolver, and contract directories
 
   - id: build-generates-service-worker
     type: build
@@ -693,6 +693,96 @@ automated:
       - the generated worker's fetch handler, run in a sandbox with a fake worker global, returns early for a GET to another origin without calling respondWith, caches.match, or fetch
       - a same-origin GET still calls respondWith, caches.match, and fetch
       - a same-origin POST is left to the browser
+
+  - id: resolver-contract-fixtures
+    type: unit
+    file: resolver/test/contract.test.ts
+    command: npm run test:resolver
+    covers:
+      - every fixture in contract/ is read in place and played through the resolver with a fake upstream built from its upstream array
+      - the resolver answers each fixture's status and body, with the timeout message adjusted to the harness's 25 ms hop timeout
+      - error-rate-limited is skipped as an optional feature, and the run says so
+      - a fixture on the pending list that starts passing fails the run; the list is empty
+
+  - id: resolver-app
+    type: unit
+    file: resolver/test/app.test.ts
+    command: npm run test:resolver
+    covers:
+      - every status carries the CORS and fixed headers for an allowed origin and no CORS headers for another origin
+      - origins match exactly, scheme and port included, and come from RESOLVER_ORIGINS
+      - a missing token in the configuration answers 500 misconfigured before the token check
+      - other methods answer 405 before the token check, OPTIONS answers the CORS headers without a body, and HEAD answers the GET status and headers without a body
+      - a missing or wrong token is refused, the manifest included, and the comparison runs over digests without an early exit
+      - the manifest lists the default hosts and both features, drops redirects when no host is listed, and lower-cases and trims configured hosts
+      - a url above 8192 bytes answers 413, counted in bytes, and an unlisted host echoes the requested url
+
+  - id: resolver-addresses
+    type: unit
+    file: resolver/test/addresses.test.ts
+    command: npm run test:resolver
+    covers:
+      - every blocked IPv4 and IPv6 range is refused at both edges and its neighbours are allowed
+      - IPv4-mapped, NAT64, IPv4-compatible, and 6to4 addresses are checked against the IPv4 list
+      - numeric host forms are checked after URL parsing
+      - reserved hostnames, schemes other than http and https, and ports other than 80 and 443 are refused
+      - the checks run on every hop, so a refused address reached by a redirect answers 403
+
+  - id: resolver-chain
+    type: unit
+    file: resolver/test/chain.test.ts
+    command: npm run test:resolver
+    covers:
+      - every redirect status is followed, a relative Location resolves against the current URL, and the chain stops at the hop limit
+      - a 3xx without Location answers 502 before any expansion and keeps the expansion after one
+      - a meta refresh is followed within the body cap, and a refresh to the same URL is the final page
+      - a timeout on a hop, across the chain budget, or during a stalled body read answers 504
+      - every body that is not read is cancelled, and a read stops at the cap
+
+  - id: resolver-html
+    type: unit
+    file: resolver/test/html.test.ts
+    command: npm run test:resolver
+    covers:
+      - the charset comes from Content-Type, then the meta tags, then UTF-8, and a byte order mark wins
+      - GBK, Shift_JIS, and windows-1252 pages decode
+      - the tokenizer skips scripts, styles, and comments, and stops at </head> or <body>
+      - meta fields are taken from their sources in order, capped by code point, and cleaned like the client
+      - canonical must be http or https and within the length cap
+
+  - id: resolver-youtube
+    type: unit
+    file: resolver/test/youtube.test.ts
+    command: npm run test:resolver
+    covers:
+      - video, Short, live, embed, and playlist addresses are recognised and asked of oEmbed at their canonical address
+      - a youtu.be link is followed to the video, answered with its title, and logs two hops
+      - a refused oEmbed call keeps a listed expansion without meta
+      - a channel page is fetched like any other page
+
+  - id: resolver-cache
+    type: unit
+    file: resolver/test/cache.test.ts
+    command: npm run test:resolver
+    covers:
+      - a repeated request is answered from the cache until the TTL runs out
+      - the cache is keyed by the exact request URL and evicts the oldest answer at RESOLVER_CACHE_MAX_ENTRIES
+      - RESOLVER_CACHE_TTL_S=0 disables it, and error answers are never cached
+
+  - id: resolver-logging
+    type: unit
+    file: resolver/test/logging.test.ts
+    command: npm run test:resolver
+    covers:
+      - the log line holds the method, status, hostname, hop count, and elapsed time
+      - the log line never holds the token, the path, or the query
+
+  - id: resolver-portability
+    type: unit
+    file: resolver/test/portability.test.ts
+    command: npm run test:resolver
+    covers:
+      - no Workers-only API appears under resolver/src outside index.ts
 
 manual_verified:
   - id: browser-clean-url-success
@@ -1137,6 +1227,8 @@ known_failures:
     status: historical. a2607e4 removed the text field, the visual viewport code, and the keyboard with it, so the condition cannot occur. Kept as the record of why the app never opens the on-screen keyboard
 
 gaps:
+  - "resolver in production after the first deploy from resolver/ on 2026-11-30: the statuses and CORS headers were checked without the token, and the secret and custom domain are in place. A resolve with the production token has not been checked: clean one short link, such as a bit.ly link, through the production app and confirm it expands and gets a title in history."
+  - "resolver deploy to workers.dev on a fresh Cloudflare account, the path the resolver README gives a self-hoster, has not been run."
   - "iOS home-screen app: the paste target with a junk link, an unchanged link, plain text, and an empty clipboard, after accepting Update Now. Safari on the same iPhone verified the junk-link path on 2026-10-07 with builds a2607e4 and 21c4660, with the write-back inside the tap and no Copy control"
   - "iOS Safari: the unchanged link, plain text, and empty clipboard cases on the target"
   - "macOS Safari: click the target; Cmd+V with nothing focused; Edit-menu paste and context-menu paste, which have no field now and are expected to do nothing; the Add to Dock app"

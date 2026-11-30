@@ -44,6 +44,8 @@ test("build output publishes the generated site without source-only directories"
   assert.equal(existsInDist("test"), false);
   assert.equal(existsInDist("scripts"), false);
   assert.equal(existsInDist("src"), false);
+  assert.equal(existsInDist("resolver"), false);
+  assert.equal(existsInDist("contract"), false);
 });
 
 test("generated service worker includes a stamped cache version and built app shell", () => {

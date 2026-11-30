@@ -1,6 +1,6 @@
 # Clean My Link resolver contract
 
-Version 1. This document and the JSON fixtures beside it are the contract between Clean My Link and a link resolver. They change here first; a resolver keeps a copy of the fixtures and tests against it. Anyone can build a resolver on the platform of their choice; nothing here requires a particular host or runtime.
+Version 1. This document and the JSON fixtures beside it are the contract between Clean My Link and a link resolver. They change here first. This repository's own resolver, a Cloudflare Worker in [`../resolver/`](../resolver/README.md), tests against the fixtures in place; a resolver built elsewhere keeps a copy and tests against that. Anyone can build a resolver on the platform of their choice; nothing here requires a particular host or runtime.
 
 ## What a resolver does
 
@@ -221,7 +221,7 @@ Each of these can come later without a version bump, because the client ignores 
 
 ## Fixtures
 
-One JSON file per case. The client's `test/resolver.test.js` plays every file through `src/resolver.js`, and `scripts/fake-resolver.mjs` serves them for development; a resolver plays its copy through its own code with a fake upstream.
+One JSON file per case. The client's `test/resolver.test.js` plays every file through `src/resolver.js`, and `scripts/fake-resolver.mjs` serves them for development; a resolver plays them through its own code with a fake upstream, as `resolver/test/contract.test.ts` does.
 
 Shape:
 

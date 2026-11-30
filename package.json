@@ -1,6 +1,7 @@
 {
   "name": "cleanmylink",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "version": "0.1.0",
   "scripts": {
@@ -13,6 +14,7 @@
     "test:unit": "node --test test/diff.test.js test/transforms.test.js test/resolver.test.js test/storage.test.js test/settings.test.js test/app.test.js",
     "test:build": "node --test test/build.test.js",
     "test": "npm run test:unit && npm run build && npm run test:build",
+    "test:resolver": "npm --prefix resolver test",
     "netlify:deploy": "npm run build && npx netlify deploy --dir=dist",
     "netlify:deploy:prod": "npm run build && npx netlify deploy --prod --dir=dist"
   },
