@@ -22,3 +22,9 @@ skills-lock.json
 
 #editors
 *.swp
+
+# Cloudflare Wrangler: local state and local secrets
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example

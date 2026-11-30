@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `npm run dev`. .dev.vars is gitignored.
+# Generate a token with:
+#   openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+RESOLVER_TOKEN=replace-me

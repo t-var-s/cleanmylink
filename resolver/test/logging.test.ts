@@ -1,0 +1,65 @@
+// One log line per request: method, status, hostname of `url`, hop count, and
+// elapsed time. Never the query string, so never the token or the link.
+
+import { describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/app";
+import { BASE_ENV, TOKEN, appWith, fakeUpstream, resolveUrl, type UpstreamEntry } from "./helpers";
+
+const LINK = "https://bit.ly/secret-path?private=yes";
+const entries: UpstreamEntry[] = [
+  { url: LINK, status: 301, headers: { location: "https://www.example.com/landing?who=me" } },
+  { url: "https://www.example.com/landing?who=me", status: 200, headers: { "content-type": "text/html" }, body: "<title>t</title>" },
+];
+
+describe("log line", () => {
+  it("holds the method, status, hostname, hops, and elapsed time", async () => {
+    let now = 0;
+    const upstream = fakeUpstream(entries);
+    const lines: string[] = [];
+    const app = createApp({
+      fetch: async (input, init) => {
+        now += 120;
+        return upstream.fetch(input, init);
+      },
+      now: () => now,
+      log: (line) => lines.push(line),
+    });
+    await app.request(resolveUrl(LINK), {}, BASE_ENV);
+    expect(lines).toEqual(["GET 200 bit.ly 2 hops 240 ms"]);
+  });
+
+  it("never holds the token, the path, or the query", async () => {
+    const { app, lines } = appWith(entries, { now: () => 0 });
+    await app.request(resolveUrl(LINK), {}, BASE_ENV);
+    await app.request(resolveUrl(LINK, "wrong-token"), {}, BASE_ENV);
+    await app.request(resolveUrl("http://192.168.0.1/private-path"), { method: "HEAD" }, BASE_ENV);
+    await app.request(resolveUrl("not a url"), {}, BASE_ENV);
+    await app.request(resolveUrl(null), {}, BASE_ENV);
+    expect(lines).toEqual([
+      "GET 200 bit.ly 2 hops 0 ms",
+      "GET 401 bit.ly 0 hops 0 ms",
+      "HEAD 403 192.168.0.1 1 hops 0 ms",
+      "GET 400 - 0 hops 0 ms",
+      "GET 200 - 0 hops 0 ms",
+    ]);
+    for (const line of lines) {
+      for (const secret of [TOKEN, "wrong-token", "secret-path", "private", "landing", "who=me", "?", "&"]) {
+        expect(line).not.toContain(secret);
+      }
+    }
+  });
+
+  it("writes to console.log by default", async () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const upstream = fakeUpstream(entries);
+      await createApp({ fetch: upstream.fetch }).request(resolveUrl(LINK), {}, BASE_ENV);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const line = String(spy.mock.calls[0]![0]);
+      expect(line).toMatch(/^GET 200 bit\.ly 2 hops \d+ ms$/);
+      expect(line).not.toContain(TOKEN);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

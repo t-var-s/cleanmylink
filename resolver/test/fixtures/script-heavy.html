@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>
+  // A string that looks like markup must not end the script early.
+  var s = "<title>Not the title</title><meta property='og:title' content='Not this'>";
+  if (a < b && b > c) {}
+</script>
+<style>body::before { content: "</head>"; }</style>
+<!-- <title>Commented out</title> <meta property="og:description" content="Commented out"> -->
+<script type="application/ld+json">{"name": "<\/script> is escaped in JSON"}</script>
+<meta property="og:title" content="  The   real	title
+  spans lines ">
+<meta name="twitter:title" content="Twitter title">
+<meta property="og:description" content="Fish &amp; chips &mdash; &quot;quoted&quot; &#39;single&#39; &#x1F41F;">
+<meta property=og:site_name content=Unquoted>
+<link rel="alternate stylesheet" href="/alt.css">
+<link rel="Canonical" href="../canonical/page?id=1#top">
+<meta property="og:url" content="https://www.example.com/og-url">
+<title>Document title</title>
+</head>
+<body>
+<svg><title>SVG title in the body</title></svg>
+<meta property="og:description" content="In the body">
+</body>
+</html>

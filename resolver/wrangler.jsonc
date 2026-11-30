@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The Worker's name on your Cloudflare account, and the first label of its
+  // workers.dev address.
+  "name": "cleanmylink-resolver",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    // Invocation logs would keep each request as `<method> <URL>`, token and
+    // link included.
+    "logs": { "invocation_logs": false }
+  },
+  "dev": { "port": 8788 },
+  "vars": {
+    "RESOLVER_HOSTS": "t.co,bit.ly,vm.tiktok.com,vt.tiktok.com,xhslink.com,xhslink.cn,xhsurl.com,xhsurl.cn",
+    "RESOLVER_ORIGINS": "https://cleanmylink.viewfromtheweb.com,http://localhost:5173,http://localhost:4173"
+  }
+}
