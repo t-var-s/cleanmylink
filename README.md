@@ -17,7 +17,7 @@ The app cleans links offline and needs no server. Two things cannot be done in a
 - [`resolver/`](resolver/README.md) is a resolver you can deploy to your own Cloudflare account, on the free plan. Its README has the steps.
 - [`contract/`](contract/README.md) is what the app expects from a resolver, with test fixtures, for anyone who would rather build their own.
 
-There is no shared resolver: everyone who wants one runs their own, and it answers only to its token.
+There is no shared resolver. If you want one, you can run your own and it only answers to your token.
 
 ## License
 
