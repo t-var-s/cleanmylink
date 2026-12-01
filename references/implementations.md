@@ -289,6 +289,8 @@ Verified on 2026-10-18 in headless Chromium through playwright-cli against the d
 
 This repository owns the contract: [`../contract/README.md`](../contract/README.md) and its fixtures change here first. The author's own resolver lives in a separate private repository that keeps a copy of the fixtures; anyone else can build one on any platform from the contract document.
 
+Titles are not backfilled. The app does not ask the resolver on start for history entries that have no `meta`: that would send the whole history to the resolver at once, and it would run again on every start for links the resolver could not read. An entry gets a title only when its link is cleaned.
+
 ### Settings
 
 The settings page only exposes site-specific URL transforms:

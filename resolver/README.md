@@ -92,6 +92,7 @@ Environment variables. The token is a secret, set with `npx wrangler secret put 
 
 - **Outbound safety.** Every hop is checked in code before `fetch`: scheme, ports 80 and 443 only, the reserved hostnames, and literal IP addresses after URL parsing against the contract's blocked ranges, which normalises numeric forms such as `2130706433` and `0x7f.1`. Beyond the contract's list, IPv4-compatible `::/96` and 6to4 `2002::/16` addresses are checked against the IPv4 ranges they embed. **The resolved check is not active**: Workers cannot resolve a name from code, so Cloudflare's network is the control, refusing to connect a Worker to private addresses. A private address reached through DNS therefore fails as a fetch error with `502`, not `403`. DNS over HTTPS from the Worker was considered and rejected: one more round trip per hop, and `fetch` resolves the name again on its own, so it would not stop rebinding. That residual risk is accepted for a single-user service.
 - **Token check.** Both tokens are hashed with SHA-256 and the digests compared without an early exit. `crypto.subtle.timingSafeEqual` exists on Workers only, so the core does not use it.
+- **Headers.** One middleware of the resolver's own sets the CORS and fixed headers on every response, the error handler's included, rather than `hono/cors`, so a test can pin the exact set on every status.
 - **Bodies.** Every response body that is not read is cancelled, and a read stops at the cap and cancels the rest, so no body holds one of the six connections a Worker may have open at once.
 - **Timeouts.** The per-hop timeout and the chain budget are combined with `AbortSignal.any`, and also bound the body read.
 - **CPU.** The free plan allows 10 ms of CPU per request; waiting on `fetch` does not count. The head tokenizer is a single linear pass over the buffered bytes; `npm run bench` put the worst case, a 64 KB page of meta tags that declares a non-UTF-8 charset and is decoded twice, at about 1 ms on an Apple Silicon Mac.
@@ -99,7 +100,7 @@ Environment variables. The token is a secret, set with `npx wrangler secret put 
 - **Subrequests.** The free plan allows 50 per request; 5 hops use 5, plus one oEmbed call for YouTube. Workers adds a `CF-Worker` header naming the Worker's zone to every outbound request, so a target site can tell a resolver fetch from a browser whatever the `User-Agent` says.
 - **Charsets.** Charset from `Content-Type`, then `<meta charset>` or `<meta http-equiv="content-type">`, then UTF-8; a byte order mark wins over all three. Workers' `TextDecoder` covers the WHATWG encodings, Shift_JIS, GBK, and windows-1252 among them.
 - **No `HTMLRewriter`.** The meta and refresh parsers are a small tokenizer that understands tags, quoted attributes, comments, and raw-text elements such as `<script>` and `<style>`, and stops at `</head>`, `<body>`, or the byte cap. Nothing Workers-only appears outside `src/index.ts`; a test enforces it.
-- **Cache.** Results are cached in memory, keyed by the exact request URL, `200` answers only. The memory belongs to one isolate, which Cloudflare recycles freely, so a hit is a bonus rather than a promise.
+- **Cache.** Results are cached in memory, keyed by the exact request URL, `200` answers only. The memory belongs to one isolate, which Cloudflare recycles freely, so a hit is a bonus rather than a promise. The Cache API was not used: it is per data centre, and not worth it for one user.
 - **Rate limiting** is not implemented; the contract makes it optional, and the contract harness skips `error-rate-limited`.
 
 ## Code
@@ -119,7 +120,7 @@ test/contract.test.ts  plays every fixture in ../contract/ through the app
 test/fixtures/         hand-written pages: other charsets, scripts, the t.co shape
 ```
 
-`createApp(deps)` takes what tests replace: `fetch`, for the fake upstream, `now`, for the cache and the log line, and `log`. The environment arrives per request as Hono's `c.env`, so tests call `app.request(url, init, env)`. Tests run with Vitest in Node and never reach the network.
+`createApp(deps)` takes what tests replace: `fetch`, for the fake upstream, `now`, for the cache and the log line, and `log`. The environment arrives per request as Hono's `c.env`, so tests call `app.request(url, init, env)`. Tests run with Vitest in Node and never reach the network. `@cloudflare/vitest-pool-workers`, which runs tests inside workerd, is the addition if a test ever needs the real runtime; none has yet.
 
 The fixtures in `../contract/` are shared with the app, whose own tests play them through the client. A change to the contract, its fixture, and the resolver code that answers it can be one commit. `test/contract.test.ts` keeps a list of pending fixtures, empty now, and a list of fixtures for optional features this resolver skips.
 
