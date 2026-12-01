@@ -620,26 +620,22 @@ body {
   word-break: break-word;
 }
 
-/* A resolver title takes the URL's place, and the URL moves beneath it in
-   the smaller type. The title is clamped on screen; the stored value is
-   not cut. */
-.history-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-  font-family: var(--font-copy);
-  font-weight: 600;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.history-item.has-title .history-url {
-  margin-top: 0.3rem;
+/* A resolver title takes the URL's place in full, unclamped, and only the
+   link's domain stays, above it in the smaller type. */
+.history-domain {
+  display: block;
+  margin-bottom: 0.3rem;
   color: var(--muted);
   font-size: 0.9rem;
   font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.history-title {
+  display: block;
+  font-family: var(--font-copy);
+  font-weight: 600;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 

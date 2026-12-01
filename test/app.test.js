@@ -1780,9 +1780,9 @@ test("app attaches a late meta to the matching history entry and drops the rest"
   assert.deepEqual(historyWrites[1], app.state.historyEntries);
 });
 
-test("app renders a title with the URL beneath it and the URL alone without one", async () => {
+test("app renders a title with only the domain above it and the URL alone without one", async () => {
   const titled = {
-    url: "https://example.com/titled",
+    url: "https://www.example.com/titled?id=42",
     timestamp: Date.now(),
     meta: { title: "A titled link", description: "ignored on screen" }
   };
@@ -1804,8 +1804,8 @@ test("app renders a title with the URL beneath it and the URL alone without one"
   assert.deepEqual(
     titledLink.children.map((child) => [child.className, child.textContent]),
     [
+      ["history-domain", "example.com"],
       ["history-title", "A titled link"],
-      ["history-url", titled.url],
       ["history-meta", "Saved 1 min ago"]
     ]
   );
@@ -1819,6 +1819,8 @@ test("app renders a title with the URL beneath it and the URL alone without one"
       ["history-meta", "Saved 1 min ago"]
     ]
   );
+  assert.equal(app.history.domainOf("https://en.wikipedia.org/wiki/URL"), "en.wikipedia.org");
+  assert.equal(app.history.domainOf("https://WWW.Example.com:8080/x"), "example.com");
 
   app.state.historyEntries[1].meta = { description: "no title" };
   app.ui.renderHistory();
@@ -2167,7 +2169,7 @@ test("app waits for a listed short link, writes once with a promise-valued item,
 
   assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), ["https://www.example.com/article?id=42"]);
   assert.deepEqual(app.state.historyEntries[0].meta, { title: "An article about links", siteName: "Example" });
-  assert.equal(documentObject.querySelector("#history-list").children[0].children[0].children[0].textContent, "An article about links");
+  assert.equal(documentObject.querySelector("#history-list").children[0].children[0].children[1].textContent, "An article about links");
 
   await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs);
   assert.equal(stage.dataset.state, "done");
@@ -2381,7 +2383,7 @@ test("app writes an unlisted host at once, sends the offline URL, and attaches t
   });
   assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item"]);
   assert.deepEqual(list.children.map((item) => item.classes.has("has-title")), [false, true]);
-  assert.equal(list.children[1].children[0].children[0].textContent, "An article about links");
+  assert.equal(list.children[1].children[0].children[1].textContent, "An article about links");
   assert.equal(app.state.pendingResolves.size, 0);
   assert.equal(harness.historyWrites.length, 2);
   await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);

@@ -527,7 +527,8 @@ automated:
       - saving the same URL again moves it to the front and inherits the old meta when the new clean has none
       - a new meta on save replaces the old one, and a meta with no valid field leaves the entry without meta
       - history.attachMeta attaches a late answer to the entry with that URL, replaces an existing meta, writes through, and returns false for an entry that is gone or an answer with nothing valid
-      - with a title the item carries has-title, the link's aria-label is the title, and the children are the title, the URL beneath it, and the saved time
+      - with a title the item carries has-title, the link's aria-label is the title, and the children are the domain, the title, and the saved time, with no full URL
+      - the domain is the URL's hostname without a leading "www.", and other subdomains stay
       - without a title the item renders the URL and the saved time as before, with no aria-label
       - the share payload stays { url } for an entry that carries meta
 
@@ -1245,6 +1246,6 @@ gaps:
   - the browser-* playwright-cli entries above were rewritten for the paste target on 2026-10-07 and have not been re-run against it; the unit tests and a 390x844 and 1280x800 screenshot pass of the idle, hold, Copy, and update states are what covers them today
   - "settings page with the keyboard open on the iPhone: the resolver field is the first text input in the app. Check the layout, the focus ring, and interactive-widget=resizes-content when the field is focused, and that Safari does not zoom into the 16px field"
   - "settings page resolver field against a live https endpoint: the three error messages, the checking label, and the saved endpoint showing again after a return to settings have only been exercised against the fake resolver on http://localhost:8787, under the development CSP. Until a server with an https endpoint exists, the production CSP's connect-src 'self' https: has not carried a real resolver request"
-  - "history titles on a device: a titled entry clamped to two lines with the URL beneath it, on both layouts, once a resolver attaches meta. Until then only hand-written entries in IndexedDB and the fake resolver on desktop show the rendering"
+  - "history titles on a device: a titled entry shown in full with its domain above it, on both layouts, once a resolver attaches meta. Until then only hand-written entries in IndexedDB and the fake resolver on desktop show the rendering"
   - "the awaited write on iOS Safari and the home-screen app with a real network hop: the single promise-valued ClipboardItem write through a resolver on an https endpoint, including the offline fallback after 3 s and the late title. The spike proved the write itself; the flow has only run against the fake resolver in desktop Chromium"
   - "the cleaning flow in macOS Safari and Firefox against the fake resolver: Safari for the superseding write rule, Firefox for whether a promise-valued ClipboardItem is accepted or the two-write fallback runs"

@@ -259,6 +259,15 @@ export function createApp({
     },
 
     history: {
+      // The hostname shown above a title, without a leading "www.".
+      domainOf(url) {
+        try {
+          return new URL(url).hostname.replace(/^www\./, "");
+        } catch {
+          return url;
+        }
+      },
+
       async load() {
         try {
           const rawEntries = await app.storage.readHistoryEntries();
@@ -630,25 +639,29 @@ export function createApp({
 
           const title = entry.meta?.title;
 
-          const urlText = documentObject.createElement("span");
-          urlText.className = "history-url";
-          urlText.textContent = entry.url;
-
           const metaText = documentObject.createElement("span");
           metaText.className = "history-meta";
           metaText.textContent = `Saved ${app.history.relativeTime(entry.timestamp)}`;
 
-          // With a title the item reads title, then the URL beneath it in the
-          // smaller type, so the user can see where a title points.
+          // With a title the item reads the link's domain in the smaller type,
+          // then the title, so the user can see where a title points. The
+          // full URL is left out.
           if (title) {
             item.classList.toggle("has-title", true);
             link.setAttribute("aria-label", title);
 
+            const domainText = documentObject.createElement("span");
+            domainText.className = "history-domain";
+            domainText.textContent = app.history.domainOf(entry.url);
+
             const titleText = documentObject.createElement("span");
             titleText.className = "history-title";
             titleText.textContent = title;
-            link.append(titleText, urlText, metaText);
+            link.append(domainText, titleText, metaText);
           } else {
+            const urlText = documentObject.createElement("span");
+            urlText.className = "history-url";
+            urlText.textContent = entry.url;
             link.append(urlText, metaText);
           }
 
