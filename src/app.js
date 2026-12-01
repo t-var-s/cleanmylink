@@ -39,7 +39,10 @@ export function createApp({
       resolveDecisionMs: 3000,
       resolveTimeoutMs: 10000,
       reducedMotionQuery: "(prefers-reduced-motion: reduce)",
+      // The first-run message; once history holds a link the default is the
+      // app's name alone.
       defaultStatus: "Remove junk parameters from any URL you paste or drop in.",
+      returningStatus: "cleanmylink",
       defaultButtonLabel: "Click to paste a link here",
       buttonLabels: {
         copy: "Copy",
@@ -435,7 +438,13 @@ export function createApp({
 
     ui: {
       setStatus(key) {
-        app.ui.setStatusText(app.messages[key] || app.config.defaultStatus);
+        app.ui.setStatusText(app.messages[key] || app.ui.defaultStatus());
+      },
+
+      defaultStatus() {
+        return app.state.historyEntries.length > 0
+          ? app.config.returningStatus
+          : app.config.defaultStatus;
       },
 
       setStatusText(text) {
@@ -588,7 +597,7 @@ export function createApp({
         }
 
         if (wasUpdateMode) {
-          app.ui.setStatusText(app.config.defaultStatus);
+          app.ui.setStatusText(app.ui.defaultStatus());
           app.stage.setState("idle");
         }
       },
@@ -1473,6 +1482,9 @@ export function createApp({
       app.ui.setHistoryLoading(true);
       await app.history.load();
       app.ui.setHistoryLoading(false);
+      // The page ships with an empty status so the first message shown is
+      // the one history calls for, set without easing or a fade.
+      app.elements.status.textContent = app.ui.defaultStatus();
       app.layout.apply();
 
       try {

@@ -1447,6 +1447,40 @@ test("app turns the target into a full-row button in update mode and restores it
     documentObject.querySelector("#status-message").textContent,
     "Remove junk parameters from any URL you paste or drop in."
   );
+
+  await app.history.save("https://example.com/cleaned");
+  app.ui.setPrimaryActionMode("update");
+  app.ui.setPrimaryActionMode("paste");
+  assert.equal(documentObject.querySelector("#status-message").textContent, "cleanmylink");
+});
+
+test("app shows the first-run status on an empty history and the app name once history holds a link", async () => {
+  const empty = createHarness();
+  const emptyStatus = empty.documentObject.querySelector("#status-message");
+  let pending = empty.app.init();
+  assert.equal(emptyStatus.textContent, "");
+  await pending;
+  assert.equal(emptyStatus.textContent, "Remove junk parameters from any URL you paste or drop in.");
+  assert.equal(emptyStatus.classes.has("is-swapping"), false);
+
+  const returning = createHarness({
+    historyEntries: [{ url: "https://example.com/kept", timestamp: Date.now() - 1000 }]
+  });
+  const returningStatus = returning.documentObject.querySelector("#status-message");
+  pending = returning.app.init();
+  assert.equal(returningStatus.textContent, "");
+  await pending;
+  assert.equal(returningStatus.textContent, "cleanmylink");
+  assert.equal(returningStatus.classes.has("is-swapping"), false);
+
+  const expired = createHarness({
+    historyEntries: [{ url: "https://example.com/old", timestamp: Date.now() - 73 * 60 * 60 * 1000 }]
+  });
+  await expired.app.init();
+  assert.equal(
+    expired.documentObject.querySelector("#status-message").textContent,
+    "Remove junk parameters from any URL you paste or drop in."
+  );
 });
 
 test("app switches PWA update actions between offline retry and online activation", async () => {
@@ -1809,6 +1843,8 @@ test("app renders a title with only the domain above it and the URL alone withou
       ["history-meta", "Saved 1 min ago"]
     ]
   );
+  assert.equal(app.history.domainOf("https://en.wikipedia.org/wiki/URL"), "en.wikipedia.org");
+  assert.equal(app.history.domainOf("https://WWW.Example.com:8080/x"), "example.com");
 
   assert.equal(plainItem.classes.has("has-title"), false);
   assert.equal(plainLink.attributes.has("aria-label"), false);
@@ -1819,8 +1855,6 @@ test("app renders a title with only the domain above it and the URL alone withou
       ["history-meta", "Saved 1 min ago"]
     ]
   );
-  assert.equal(app.history.domainOf("https://en.wikipedia.org/wiki/URL"), "en.wikipedia.org");
-  assert.equal(app.history.domainOf("https://WWW.Example.com:8080/x"), "example.com");
 
   app.state.historyEntries[1].meta = { description: "no title" };
   app.ui.renderHistory();
@@ -1907,7 +1941,7 @@ test("app keeps the cached manifest when the refresh fails and shows nothing", a
   assert.deepEqual(app.state.resolverSettings, cached);
   assert.deepEqual(resolverWrites, []);
   assert.deepEqual(errors, []);
-  assert.equal(documentObject.querySelector("#status-message").textContent, "");
+  assert.equal(documentObject.querySelector("#status-message").textContent, app.config.defaultStatus);
   assert.equal(app.resolver.isListedHost("https://t.co/x"), true);
 
 });

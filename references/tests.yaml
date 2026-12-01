@@ -332,6 +332,17 @@ automated:
       - app keeps the saved-links loading copy visible until history storage resolves
       - app clears the history loading busy state after startup history loading completes
 
+  - id: app-default-status
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - the status is empty until history storage resolves
+      - with an empty history the status becomes "Remove junk parameters from any URL you paste or drop in."
+      - with at least one saved link the status becomes "cleanmylink"
+      - a history holding only expired entries counts as empty
+      - the first status is set without the is-swapping fade
+
   - id: app-history-read-fallback
     type: unit
     file: test/app.test.js
@@ -514,7 +525,7 @@ automated:
     command: npm test
     covers:
       - update and retry-update modes hide the output, set the stage data-state to "update" and data-mode to the mode, and give the control the push-button class
-      - returning to paste mode restores the target look, the label "Click to paste a link here", the idle state, and the default status
+      - returning to paste mode restores the target look, the label "Click to paste a link here", the idle state, and the default status, which is "cleanmylink" once history holds a link
       - document pastes and drops are ignored in update mode
 
   - id: history-meta
