@@ -2,7 +2,9 @@
 
 Clean My Link is a small mobile-first web app and installable PWA that cleans URLs you're copy-pasting.
 
-https://cleanmylink.viewfromtheweb.com/
+You can use my hosted frontend at: https://cleanmylink.viewfromtheweb.com/
+
+<img width="1419" height="2796" alt="IMG_8909-portrait" src="https://github.com/user-attachments/assets/c4c3faa6-8d3f-4391-8e0a-3181e176ad82" />
 
 Details on what the app does can be read in references/specifications.md
 
@@ -18,6 +20,9 @@ The app cleans links offline and needs no server. Two things cannot be done in a
 - [`contract/`](contract/README.md) is what the app expects from a resolver, with test fixtures, for anyone who would rather build their own.
 
 There is no shared resolver. If you want one, you can run your own and it only answers to your token.
+
+<img width="1419" height="2796" alt="IMG_8910-portrait" src="https://github.com/user-attachments/assets/ddb09926-b256-4149-82cc-f19fc960b1be" />
+
 
 ## License
 
