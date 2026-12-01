@@ -36,6 +36,8 @@ Status outcomes:
 - If writing to clipboard fails, a Copy button appears.
 - With a link resolver set, a short link on one of the hosts the resolver expands shows `Expanding short link...` while the app waits for it, for at most three seconds, then `All clear!`. When the resolver answers in time the expanded link goes to the clipboard and to history; otherwise the offline-cleaned link does, and nothing says the resolver was tried. Every other link is cleaned and written at once, and the resolver's answer only adds a title to the history entry when it arrives.
 
+If at least one link has already been cleaned, the default status message changes to just `cleanmylink`.
+
 ## Clipboard transformation rules
 
 ### URL detection
@@ -152,7 +154,7 @@ Example:
 - Duplicate URLs are de-duplicated so the newest clean wins.
 - History is capped at 100 entries.
 - Each item opens in a new tab with safe external-link attributes if a share API isn't available. The link is shared otherwise.
-- An entry may carry a page title from the link resolver. With a title the item shows the title, clamped to two lines, with the URL beneath it in smaller type; without one it shows the URL alone. A re-clean of the same URL keeps the title it already had. Sharing an entry shares only its URL.
+- An entry may carry a page title from the link resolver. With a title the item shows the title with only the domain of the URL above it in smaller type; without one it shows the URL alone. A re-clean of the same URL keeps the title it already had. Sharing an entry shares only its URL.
 
 Ordering rules:
 
