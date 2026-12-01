@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake link resolver for development, serving the contract fixtures on
-// http://localhost:8787. It is the first consumer of the fixtures and the
-// resolver repository's reference for what the client expects.
+// http://localhost:8787. It is the first consumer of the fixtures and a
+// reference, for anyone building a resolver, for what the client expects.
 //
 //   node scripts/fake-resolver.mjs [--delay <ms>] [--fail <rate>] [--token <value>]
 //
