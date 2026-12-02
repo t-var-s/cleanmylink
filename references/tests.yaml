@@ -125,6 +125,8 @@ automated:
       - isConfigured reads the live settings through the injected getter
       - resolve builds the request with searchParams.set("url"), so only the url parameter is added to the endpoint, and sends GET with no headers, credentials omit, cache no-store, redirect error, and an AbortSignal
       - resolve returns the normalised url, expanded, and meta, with meta null for a non-HTML destination
+      - resolve sends the url without its fragment and sets the fragment back on an answer url that has none, keeping an answer's own fragment
+      - resolve returns null without calling fetch for a url with a username or password
       - resolve drops a response whose url is missing, non-string, or not http(s), and coerces expanded to boolean
       - resolve caps title, description, siteName, and canonical by code point, collapses whitespace, strips control characters, drops non-string fields, drops a canonical that is not http(s), and drops a meta that is not an object or has no surviving field
       - resolve returns null for every error fixture, a wrong token, a thrown fetch, a timeout, a non-JSON body, an unconfigured resolver, and an unparsable url, without calling fetch in the last two cases

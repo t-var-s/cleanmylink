@@ -340,6 +340,49 @@ test("resolve sends a simple GET with only the url parameter added and returns t
   });
 });
 
+test("resolve keeps the fragment on the device and puts it back on the answer", async () => {
+  const calls = [];
+  let answerUrl = "";
+  const resolver = createResolver({
+    fetch: async (input) => {
+      calls.push(new URL(String(input)).searchParams.get("url"));
+      return jsonResponse(200, { version: 1, url: answerUrl, expanded: true });
+    },
+    settings: createSettings()
+  });
+
+  answerUrl = "https://www.example.com/article";
+  const restored = await resolver.resolve("https://bit.ly/3abc#key=secret");
+  assert.equal(calls.at(-1), "https://bit.ly/3abc");
+  assert.equal(restored.url, "https://www.example.com/article#key=secret");
+
+  answerUrl = "https://www.example.com/article#own";
+  const own = await resolver.resolve(new URL("https://bit.ly/3abc#key=secret"));
+  assert.equal(calls.at(-1), "https://bit.ly/3abc");
+  assert.equal(own.url, "https://www.example.com/article#own");
+
+  answerUrl = "https://bit.ly/3abc";
+  const bare = await resolver.resolve("https://bit.ly/3abc#");
+  assert.equal(calls.at(-1), "https://bit.ly/3abc");
+  assert.equal(bare.url, "https://bit.ly/3abc");
+});
+
+test("resolve never sends a link that carries a username or password", async () => {
+  let fetched = 0;
+  const resolver = createResolver({
+    fetch: async () => {
+      fetched += 1;
+      return jsonResponse(200, { version: 1, url: "https://example.com/", expanded: false });
+    },
+    settings: createSettings()
+  });
+
+  assert.equal(await resolver.resolve("https://user:pass@example.com/a"), null);
+  assert.equal(await resolver.resolve("https://user@example.com/a"), null);
+  assert.equal(await resolver.resolve(new URL("https://:pass@example.com/a")), null);
+  assert.equal(fetched, 0);
+});
+
 test("resolve drops a response whose url is missing or not http(s)", async () => {
   const bodies = [
     { version: 1, expanded: true },

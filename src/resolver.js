@@ -120,6 +120,22 @@ export function normalizeManifest(value) {
   };
 }
 
+// Puts the fragment held back from the resolver onto its answer, the way a
+// browser carries a fragment across a redirect whose target has none.
+function withFragment(result, fragment) {
+  if (!result || !fragment) {
+    return result;
+  }
+
+  const url = new URL(result.url);
+  if (url.hash) {
+    return result;
+  }
+
+  url.hash = fragment;
+  return { ...result, url: url.href };
+}
+
 export function normalizeResolveResponse(value) {
   if (!isRecord(value)) {
     return null;
@@ -263,10 +279,16 @@ export function createResolver({ fetch: fetchFn, settings = null, now = Date.now
     async resolve(url, { signal, timeoutMs = resolveTimeoutMs } = {}) {
       const endpoint = parseHttpUrl(getSettings()?.endpoint);
       const target = parseHttpUrl(url);
-      if (!endpoint || !target) {
+      // A link carrying a username or password never leaves the device.
+      if (!endpoint || !target || target.username || target.password) {
         return null;
       }
 
+      // The fragment stays on the device too: HTTP never sends it to the
+      // link's own server, so no redirect depends on it, and it can hold a
+      // secret such as a decryption key. It goes back on the answer below.
+      const fragment = target.hash;
+      target.hash = "";
       endpoint.searchParams.set("url", target.href);
 
       try {
@@ -275,7 +297,7 @@ export function createResolver({ fetch: fetchFn, settings = null, now = Date.now
           return null;
         }
 
-        return normalizeResolveResponse(await response.json());
+        return withFragment(normalizeResolveResponse(await response.json()), fragment);
       } catch {
         return null;
       }

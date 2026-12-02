@@ -9,7 +9,7 @@ The app is intentionally single-purpose:
 - one local recent-links list
 - no accounts, sync, or server-side state
 
-The only server that ever sees a link is a link resolver the user chooses in settings, typically one they run themselves. When one is set, it receives every link the user cleans, after the app's own offline cleaning.
+The only server that ever sees a link is a link resolver the user chooses in settings, typically one they run themselves. When one is set, it receives every link the user cleans, without its `#fragment`, and never a link containing a username or password.
 
 ## Primary user flow
 
