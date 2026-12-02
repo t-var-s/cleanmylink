@@ -130,6 +130,28 @@ automated:
       - resolve drops a response whose url is missing, non-string, or not http(s), and coerces expanded to boolean
       - resolve caps title, description, siteName, and canonical by code point, collapses whitespace, strips control characters, drops non-string fields, drops a canonical that is not http(s), and drops a meta that is not an object or has no surviving field
       - resolve returns null for every error fixture, a wrong token, a thrown fetch, a timeout, a non-JSON body, an unconfigured resolver, and an unparsable url, without calling fetch in the last two cases
+      - hasHistory is true only with an endpoint and a stored manifest whose features array holds history, read live through the injected getter
+      - syncHistory adds only the history parameter to the endpoint and sends POST with the JSON as a string body, no headers, credentials omit, cache no-store, redirect error, an AbortSignal, and keepalive false unless asked
+      - syncHistory hands on the entries of every 200 fixture in contract/history/ and returns null for the fixtures' 400, 403, and 405
+      - syncHistory returns null for 401, 429, 502, a non-JSON body, a body without an entries array, a thrown fetch, a timeout, and an aborted caller signal
+      - syncHistory makes no request without the history feature, without an endpoint, or when the entries are not an array
+
+  - id: sync-module
+    type: unit
+    file: test/sync.test.js
+    command: npm test
+    covers:
+      - every file in contract/history/ parses, is named after its name field, and carries now, token, stored, request with method and history, and response; there are 12, eight of them 200 history requests
+      - mergeEntries(stored, request entries, now) equals the response's entries for every 200 history fixture, leaves both arguments alone, and merging the answer into the result changes nothing more
+      - the defaults are 72 hours and 100, and other values can be passed
+      - a newer incoming entry brings its timestamp and keeps the local title unless it has its own; one that is not newer changes nothing but a missing title
+      - a local entry the answer does not have stays
+      - the result holds new entry objects with their own meta
+      - an incoming side that is not an array merges nothing, and entries that are not objects, have no url, a url that is not http(s), no timestamp, or a timestamp that is not a finite number are dropped among good ones
+      - normalizeEntries keeps the url as given, drops one over 8 KB counted in bytes, truncates the timestamp to whole milliseconds, sets one in the future to the clock, and drops unknown fields
+      - meta is cleaned with the resolver caps, and a meta that keeps no field is left out while the entry survives
+      - isSyncable is false for a link with a username, a password, or a fragment, and for anything that is not an http(s) link
+      - entriesEqual compares url, timestamp, and every meta field in order
 
   - id: contract-fixtures
     type: unit
@@ -599,6 +621,24 @@ automated:
       - without an endpoint a listed host is cleaned offline with no fetch, no "Expanding short link..." status, and no pending resolve
       - with an endpoint and onLine false the same holds, and no ClipboardItem write is attempted
 
+  - id: app-history-sync
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - on start the first history request leaves only after the manifest refresh has settled, as POST with the history parameter, no headers, credentials omit, keepalive false, and every local entry but those with a fragment or with credentials
+      - the answer is merged and not replaced, so local-only entries stay, a remote entry and a late title arrive, the list is written once and re-rendered with nothing marked new, and no status changes
+      - an answer that changes nothing writes nothing and does not re-render; 403, 429, 502, a body without entries, and a thrown fetch all leave the history, the status, and the error log alone
+      - focus, visibilitychange to visible, and online each start a full sync, and going hidden starts none
+      - one full sync runs at a time; requests during one make no second request when the local list did not change meanwhile, and exactly one more, with the link saved meanwhile in it, when it did
+      - a clean pushes the one entry it saved, with keepalive true and a body under 64 KB, after the clipboard, the status, the history write, and the render are done, without waiting for any answer
+      - the push's answer merges a link from another device in place, and a late title makes a second push with the same timestamp and the title
+      - the answer to the first push arriving after the title does not remove the title
+      - a link with a fragment or with credentials is saved locally and never pushed, plain text is not pushed, and push returns null for them and for a url that is not saved
+      - an untrusted answer is normalised, its bad and expired entries dropped, and the list capped at the newest 100
+      - a manifest without history, a refreshed manifest that lost it, onLine false, and no resolver all mean no history request; a refreshed manifest that gained it starts the first sync
+      - pagehide aborts the full sync's signal, stops a queued run, writes nothing, and leaves the keepalive push's signal alone; the next focus syncs again
+
   - id: settings-controller-domain-settings
 
     type: unit
@@ -717,6 +757,9 @@ automated:
       - the resolver answers each fixture's status and body, with the timeout message adjusted to the harness's 25 ms hop timeout
       - error-rate-limited is played with a limiter that refuses, and every other fixture gets no limiter; nothing is skipped, and the list of fixtures to skip is empty
       - a fixture on the pending list that starts passing fails the run; the list is empty
+      - every fixture in contract/history/ is played with the fixture's clock, its token, and an in-memory store holding its stored list, and answers its status and body with the CORS and fixed headers and no upstream call
+      - after a 200 history request the store holds the response's entries, and after anything else what it held before
+      - the identical push asks the store to write and delete nothing
 
   - id: resolver-app
     type: unit
@@ -736,6 +779,40 @@ automated:
       - OPTIONS, the manifest, a wrong token, a bad url, a url over 8 KB, and a cached answer do not call the limiter; HEAD does, and is refused like GET
       - a limiter that throws and one that rejects both let the request through with 200
       - without a limiter, 70 different links all answer 200
+      - OPTIONS answers Access-Control-Allow-Methods GET, POST
+      - RESOLVER_SHARED_TOKEN equal to RESOLVER_TOKEN answers 500 misconfigured
+      - either token gets the manifest and resolves, each with its own cached answers, and a third token, a longer one, both joined, and an empty one are 401
+      - with RESOLVER_SHARED_TOKEN unset or empty the shared token and an empty token are 401
+      - the limiter receives the key shared for the shared token and never either token, and refusing one role does not refuse the other
+      - the manifest lists history for the personal token with a store, and not for the shared token, without a store, or with a store function that answers undefined
+      - the store function receives the request's env
+      - a history POST merges the entries with the app's clock and answers the whole list, whatever the Content-Type, with no upstream call
+      - the history parameter counts by presence, a url beside it is ignored, and the log line has no hostname
+      - 400 bad-body for a body that is not JSON, is empty, has no entries, has entries that are not an array, or is an array or null, with nothing synced
+      - 413 for a body over 1 MB, declared by Content-Length or streamed without one, and 200 at exactly 1 MB
+      - 403 no-history for the shared token and without a store, each with its own message, before the body is read
+      - a wrong token is 401 and GET, HEAD, PUT, DELETE, and PATCH with history are 405 with Allow POST, OPTIONS, before the token check, with nothing synced
+      - a history request is counted under personal-history and refused with 429 without touching the store, while resolving goes on under personal; a wrong token, the shared token, a wrong method, and OPTIONS do not ask the limiter
+      - a store that throws answers 502 upstream and writes only "unexpected Error" to console.error
+      - every history status, 200, 400, 403, and 405, carries the fixed headers and the CORS headers like every other status
+
+  - id: resolver-history
+    type: unit
+    file: resolver/test/history.test.ts
+    command: npm run test:resolver
+    covers:
+      - the constants are 72 hours and 100 entries
+      - normalizeEntries keeps url, timestamp, and a cleaned meta and nothing else, keeps the url as given, and answers nothing for a value that is not an array
+      - an entry that is not an object, has no url, a url that is not a string or not http(s), no timestamp, or a timestamp that is text or not finite is dropped and the others stay
+      - a url of 8192 bytes is accepted and a longer one dropped, counted in bytes
+      - a timestamp in the future is set to the clock and a fractional one truncated
+      - a meta that keeps no field is dropped and the entry survives; fields are capped by code point and cleaned like a resolve answer, and a canonical must be http(s)
+      - mergeHistory saves a new entry, takes a newer entry's timestamp and its meta when it has one, and against one that is not newer keeps the saved timestamp and meta and takes only a missing meta
+      - two incoming entries for one url merge in order
+      - entries of 72 hours and older are dropped on both sides, the saved ones as deletes, and a late title does not revive one
+      - the list is sorted newest first with ties by url and capped at 100, with the entry pushed out as a delete and a too-old entry never written
+      - a push of what is saved, in any order, and a plain read give no upserts and no deletes; a change in one meta field is an upsert
+      - the arguments are left alone
 
   - id: resolver-addresses
     type: unit
@@ -798,6 +875,8 @@ automated:
       - the log line never holds the token, the path, or the query
       - a request the limiter refuses logs GET 429 bit.ly 0 hops 0 ms
       - a limiter that throws writes exactly "limiter error" to console.error, whatever its error says, and the request's line through log is the ordinary 200 line
+      - a request with the shared token ends its line with " shared", after " cache" for a cached answer, and never holds the shared token; a wrong token gets no mark
+      - a history request logs POST 200 - 0 hops 41 ms history, POST 403 - 0 hops 0 ms history shared for the shared token, and GET 405 and POST 401 with the history mark, and never a saved link or a token
 
   - id: resolver-portability
     type: unit
@@ -1277,6 +1356,68 @@ manual_verified:
       - nothing answers other than 200 or 429, and the manifest still answers 200 after the burst
     observed: as expected, about 25 s after the deploy; the bit.ly link expanded to its bizjournals.com article in 346 ms without meta, and the burst took 21 s and answered 61 times 200 then 19 times 429, the bit.ly resolve 40 s earlier likely counting in the same minute
 
+  - id: resolver-history-dev
+    type: script
+    tool: node script against wrangler dev, reading the object's local SQLite file with sqlite3
+    verified_on: 2026-12-02
+    build: 743c93e with the uncommitted work of this plan
+    device: wrangler dev in resolver/ on macOS, Wrangler 4.158.0, a fresh --persist-to directory per case
+    setup:
+      - a token in resolver/.dev.vars and a shared token passed with --var RESOLVER_SHARED_TOKEN
+      - wrangler deploy --dry-run lists env.RESOLVER_HISTORY (HistoryStore) as a Durable Object
+    steps:
+      - play every fixture in contract/history/ against the real object, its timestamps moved to the real clock and its stored list seeded through a first push; the saved entry that is exactly 72 hours old is seeded three seconds short of it and left to expire
+      - read the list back with an empty push after every 200
+      - request the shared token's manifest, a wrong token, a body without entries, a body over 1 MB, and OPTIONS
+      - send four pushes at once, two of 20 entries each from two sets of links
+      - push 100 entries, then push them again and read, comparing the size and modification time of the SQLite file and its write-ahead log before and after; then push one entry with a late title; then one new link
+      - push three entries 6, 12, and 20 seconds short of 72 hours old and make no further request, reading the entries table and the alarm in the file every half second for 26 seconds
+    expected:
+      - every fixture answers its status and body, and every read back answers the same list
+      - the shared manifest has no history; 401, 400, 413; OPTIONS allows GET, POST
+      - all 40 links of the concurrent pushes are saved
+      - the identical push and the read leave both files untouched; the late title changes the log and leaves one row with a meta; the new link leaves 100 rows without the oldest
+      - the rows go from 3 to 2 to 1 to 0 as each entry expires, the alarm armed each time for the oldest entry left and none armed once the table is empty
+      - the log has the history and shared marks and holds no token and no link, and nothing writes "limiter error" or "unexpected"
+    observed: as expected, 21 checks; the rows went at 6.0, 12.0, and 19.5 s
+
+  - id: browser-history-sync-desktop
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-12-02
+    build: 743c93e with the uncommitted work of this plan
+    device: headless Chromium, two playwright-cli sessions as two devices, dev server on http://localhost:5173, wrangler dev on http://localhost:8788 with throwaway tokens
+    setup:
+      - npm run dev at the root and wrangler dev in resolver/ with a fresh --persist-to directory
+      - in each session grant clipboard-read and clipboard-write, save http://localhost:8788/?token=<personal> on the settings page, and return to the main page
+    steps:
+      - in the first session hold every history request for 3 seconds with a route, write https://example.com/?utm_source=newsletter&fbclid=abc to the clipboard, and click the target
+      - in the second session dispatch a focus event on the window, then reload
+    expected:
+      - each session makes one history request after returning from settings
+      - the first session shows "All clear!" and holds https://example.com/ on the clipboard while its history request is still held
+      - it pushes the entry alone, and again with the title once the resolver has answered
+      - the second session, whose history was empty, shows the entry with its domain and title after the focus, and still after the reload
+      - the console shows no error from the app
+    observed: as expected; "All clear!" came 55 ms after the click, the push left at 56 ms and was answered at 3.1 s, the second push carried "Example Domain", and the second session showed example.com with that title. The only console error was Chromium's aborted view transition on the navigation from settings, which is not new
+
+  - id: browser-shared-address-desktop
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-12-02
+    build: 743c93e with the uncommitted work of this plan
+    device: headless Chromium, a third playwright-cli session beside the two of browser-history-sync-desktop
+    steps:
+      - save http://localhost:8788/?token=<shared> on the settings page and return to the main page
+      - clean https://example.org/?utm_source=x through the target, then dispatch a focus event
+      - dispatch a focus event in the first session
+    expected:
+      - the session starts with an empty history although the personal address holds a link
+      - it makes manifest and resolve requests and no history request, and its entry gains its title
+      - the first session does not receive the link
+      - the resolver's log lines for this session end with " shared"
+    observed: as expected; the requests were two manifests and one resolve
+
 known_failures:
   - id: ios-keyboard-gap
     observed_on: 2026-10-05
@@ -1288,6 +1429,10 @@ known_failures:
     status: historical. a2607e4 removed the text field, the visual viewport code, and the keyboard with it, so the condition cannot occur. Kept as the record of why the app never opens the on-screen keyboard
 
 gaps:
+  - "the two tokens and the history on the author's deployment: the author deployed the Worker on 2026-12-02, and from outside without a token the new method rules, the CORS headers, and the surviving RESOLVER_TOKEN were confirmed. Still to check with the production token: the manifest lists history, which shows the v1 migration applied on the custom domain, a case the spike did not cover; then, once the frontend is deployed too, a link cleaned on the phone shows on a desktop browser with its title, and a shared address, once RESOLVER_SHARED_TOKEN is set, resolves and does not sync. The first call to the object after the deploy that creates it threw once in the spike; the app's next sync covers it"
+  - "the resolver's HistoryStore Durable Object class is not run by the resolver's tests: @cloudflare/vitest-pool-workers 0.23.0 requires Vitest 4 and the resolver is on Vitest 5.1.0. The tests use a store in memory built on the same mergeHistory(); the class itself is covered by resolver-history-dev only"
+  - "the keepalive push on iOS when the app is left at once after a clean, in Safari and from the home screen: whether the request leaves the phone in the background, or the link only reaches the store at the next full sync"
+  - "history sync in macOS Safari and Firefox, and on a phone: only headless Chromium has run it, and the focus there was a dispatched event, not a real return to the tab"
   - "the rate limit across Cloudflare locations: counters are per location by Cloudflare's documentation, and neither the spike nor any test has sent one token's requests through two locations"
   - "resolver in production after the first deploy from resolver/ on 2026-11-30: the statuses and CORS headers were checked without the token, and the secret and custom domain are in place. A resolve with the production token was checked straight against the Worker on 2026-12-02, in resolver-rate-limit-deployed, and the same day the author cleaned https://bit.ly/2QglpGx through the production app and it expanded. It got no title, as expected: its destination on bizjournals.com answers automated fetches with 403 and a Cloudflare challenge page, so the expansion stands without meta. Still to check: a title in history from a short link whose destination does not challenge bots."
   - "resolver deploy to workers.dev on a fresh Cloudflare account, the path the resolver README gives a self-hoster, has not been run."
