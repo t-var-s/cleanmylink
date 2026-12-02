@@ -715,7 +715,7 @@ automated:
     covers:
       - every fixture in contract/ is read in place and played through the resolver with a fake upstream built from its upstream array
       - the resolver answers each fixture's status and body, with the timeout message adjusted to the harness's 25 ms hop timeout
-      - error-rate-limited is skipped as an optional feature, and the run says so
+      - error-rate-limited is played with a limiter that refuses, and every other fixture gets no limiter; nothing is skipped, and the list of fixtures to skip is empty
       - a fixture on the pending list that starts passing fails the run; the list is empty
 
   - id: resolver-app
@@ -730,6 +730,12 @@ automated:
       - a missing or wrong token is refused, the manifest included, and the comparison runs over digests without an early exit
       - the manifest lists the default hosts and both features, drops redirects when no host is listed, and lower-cases and trims configured hosts
       - a url above 8192 bytes answers 413, counted in bytes, and an unlisted host echoes the requested url
+      - 429 from a refusing limiter carries the fixed headers, and the CORS headers for an allowed origin and none for another, like every other status
+      - a refusing limiter answers 429 with the error-rate-limited body and makes no upstream call
+      - the limiter receives the env the request came with and the key personal, never the token
+      - OPTIONS, the manifest, a wrong token, a bad url, a url over 8 KB, and a cached answer do not call the limiter; HEAD does, and is refused like GET
+      - a limiter that throws and one that rejects both let the request through with 200
+      - without a limiter, 70 different links all answer 200
 
   - id: resolver-addresses
     type: unit
@@ -790,6 +796,8 @@ automated:
     covers:
       - the log line holds the method, status, hostname, hop count, and elapsed time
       - the log line never holds the token, the path, or the query
+      - a request the limiter refuses logs GET 429 bit.ly 0 hops 0 ms
+      - a limiter that throws writes exactly "limiter error" to console.error, whatever its error says, and the request's line through log is the ordinary 200 line
 
   - id: resolver-portability
     type: unit
@@ -1230,6 +1238,25 @@ manual_verified:
       - the console shows no error
     observed: as expected; the title "Made-up title for example.net/report" was on the entry at 2.1 s
 
+  - id: resolver-rate-limit-dev
+    type: script
+    tool: node script against wrangler dev
+    verified_on: 2026-12-02
+    build: 7c84702
+    device: npm run dev in resolver/ on macOS, Wrangler 4.158.0, http://localhost:8788
+    setup:
+      - a token in resolver/.dev.vars
+      - start npm run dev in resolver/; the startup lists env.RESOLVER_LIMITER (60 requests/60s) as a local Rate Limit binding
+    steps:
+      - resolve https://example.com/?n=1 to ?n=70 one after another, so the cache cannot answer them
+      - resolve ?n=70 again, then request the manifest, then resolve ?n=1 again
+    expected:
+      - exactly 60 answers of 200 and then 10 of 429, the 429s with the error-rate-limited body
+      - the manifest answers 200
+      - ?n=1 answers 200 from the cache, with " cache" on its log line
+      - the refused requests log GET 429 example.com 0 hops, and no line holds the token or writes "limiter error"
+    observed: as expected; the 70 resolves took 21 s, the repeat of ?n=70 was refused too, and the log held one line per request
+
 known_failures:
   - id: ios-keyboard-gap
     observed_on: 2026-10-05
@@ -1241,6 +1268,8 @@ known_failures:
     status: historical. a2607e4 removed the text field, the visual viewport code, and the keyboard with it, so the condition cannot occur. Kept as the record of why the app never opens the on-screen keyboard
 
 gaps:
+  - "the rate limit on the author's Worker: after npm run deploy:local, the deploy output lists RESOLVER_LIMITER as a Rate Limit binding, the app still expands a bit.ly link, and a scripted burst of more than 60 different links within a minute gets 429. Wait some seconds after the deploy before judging errors: in the spike, a few requests right after the deploy that added the binding answered neither 200 nor 429. Deployed, the limit is approximate, so a few more than 60 may pass"
+  - "the rate limit across Cloudflare locations: counters are per location by Cloudflare's documentation, and neither the spike nor any test has sent one token's requests through two locations"
   - "resolver in production after the first deploy from resolver/ on 2026-11-30: the statuses and CORS headers were checked without the token, and the secret and custom domain are in place. A resolve with the production token has not been checked: clean one short link, such as a bit.ly link, through the production app and confirm it expands and gets a title in history."
   - "resolver deploy to workers.dev on a fresh Cloudflare account, the path the resolver README gives a self-hoster, has not been run."
   - "iOS home-screen app: the paste target with a junk link, an unchanged link, plain text, and an empty clipboard, after accepting Update Now. Safari on the same iPhone verified the junk-link path on 2026-10-07 with builds a2607e4 and 21c4660, with the write-back inside the tap and no Copy control"
