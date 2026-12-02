@@ -15,6 +15,10 @@ export interface Deps {
   now?: () => number;
   // Where the one line per request goes.
   log?: (line: string) => void;
+  // Whether a request about to fetch may go on, counted under `key`. Takes
+  // `env` because a platform's limiter arrives with each request, while
+  // createApp() runs once. Without it nothing is limited.
+  limit?: (env: ResolverEnv, key: string) => Promise<boolean>;
 }
 
 type Variables = { host: string; hops: number; cached: boolean };
@@ -97,6 +101,22 @@ export function createApp(deps: Deps = {}) {
       c.set("hops", hit.hops);
       c.set("cached", true);
       return jsonText(hit.json);
+    }
+
+    // Counted here, right before the fetch, so OPTIONS, a wrong token, the
+    // manifest, a bad url, and a cached answer never use up the limit. The key
+    // is the token's role, never the token; there is one role today.
+    if (deps.limit !== undefined) {
+      let allowed = true;
+      try {
+        allowed = await deps.limit(c.env, "personal");
+      } catch {
+        // A failing limiter lets the request through: the limit guards against
+        // accidents and must not become a way for the resolver to fail. Only
+        // this line is written, so nothing about the request leaks into it.
+        console.error("limiter error");
+      }
+      if (!allowed) throw new ResolverError("rate-limited", "too many requests for this token");
     }
 
     const listed = config.hosts.includes(request.hostname.toLowerCase());
