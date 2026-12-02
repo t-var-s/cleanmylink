@@ -45,6 +45,17 @@ function parseResolverSettings(rawSettings) {
   }
 }
 
+function readLocalResolverRaw(storageObject, key) {
+  const raw = storageObject.getItem(key);
+  const current = parseResolverSettings(raw);
+  const cachedRaw = storageObject.getItem(`${key}-manifest`);
+  const cached = parseResolverSettings(cachedRaw);
+  return current.endpoint && cached.endpoint === current.endpoint &&
+    cached.manifest.fetchedAt >= current.manifest.fetchedAt
+    ? cachedRaw
+    : raw;
+}
+
 function openCleanMyLinkDatabase() {
   return openDB(databaseName, databaseVersion, {
     upgrade(database) {
@@ -94,7 +105,7 @@ export function createLocalStorageAdapter({
     },
 
     async readResolverSettings() {
-      return parseResolverSettings(storageObject.getItem(resolverKey));
+      return parseResolverSettings(readLocalResolverRaw(storageObject, resolverKey));
     },
 
     async writeResolverSettings(resolverSettings) {
@@ -102,6 +113,19 @@ export function createLocalStorageAdapter({
         resolverKey,
         JSON.stringify(toStoredResolverSettings(resolverSettings))
       );
+      storageObject.removeItem(`${resolverKey}-manifest`);
+    },
+
+    async cacheResolverManifest(endpoint, manifest) {
+      const current = parseResolverSettings(storageObject.getItem(resolverKey));
+      if (current.endpoint !== endpoint) {
+        return false;
+      }
+
+      // Separate keys keep a background cache write from replacing a
+      // settings save in another tab, even without IndexedDB transactions.
+      storageObject.setItem(`${resolverKey}-manifest`, JSON.stringify(toStoredResolverSettings({ endpoint, manifest })));
+      return true;
     }
   };
 }
@@ -136,7 +160,9 @@ function createIndexedDbStorageAdapter({
       return null;
     }
 
-    return fallbackStorageObject.getItem(key);
+    return key === resolverKey
+      ? readLocalResolverRaw(fallbackStorageObject, key)
+      : fallbackStorageObject.getItem(key);
   }
 
   // Reads the raw string for any key: IndexedDB first, then the local
@@ -160,9 +186,13 @@ function createIndexedDbStorageAdapter({
       const fallbackValue = readFallbackRaw(key);
       if (fallbackValue !== null && fallbackValue !== undefined) {
         try {
-          await database.put(storeName, fallbackValue, key);
+          await database.add(storeName, fallbackValue, key);
         } catch {
-          // A failed copy should not prevent the old local value from being used.
+          // Another tab may have saved the setting since the first read.
+          const current = await database.get(storeName, key);
+          if (current !== undefined) {
+            return current;
+          }
         }
 
         return fallbackValue;
@@ -219,6 +249,30 @@ function createIndexedDbStorageAdapter({
       } catch {
         await getFallbackAdapter().writeResolverSettings(resolverSettings);
       }
+    },
+
+    async cacheResolverManifest(endpoint, manifest) {
+      let database;
+      try {
+        database = await getDatabase();
+      } catch {
+        return getFallbackAdapter().cacheResolverManifest(endpoint, manifest);
+      }
+
+      // Check and write in the same transaction so a settings save from
+      // another tab cannot be overwritten by this background refresh.
+      const transaction = database.transaction(storeName, "readwrite");
+      const updated = transaction.store.get(resolverKey).then(async (raw) => {
+        if (parseResolverSettings(raw).endpoint !== endpoint) {
+          return false;
+        }
+
+        const value = JSON.stringify(toStoredResolverSettings({ endpoint, manifest }));
+        await transaction.store.put(value, resolverKey);
+        return true;
+      });
+      const [saved] = await Promise.all([updated, transaction.done]);
+      return saved;
     }
   };
 }

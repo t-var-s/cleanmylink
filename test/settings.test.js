@@ -121,6 +121,7 @@ function createHarness({
   savedResolver = getDefaultResolverSettings(),
   resolverWriteError,
   fetch = async () => jsonResponse(200, manifestBody),
+  windowOverrides = {},
   now = () => 1760140800000
 } = {}) {
   const documentObject = createSettingsDocument();
@@ -160,7 +161,8 @@ function createHarness({
       assign(url) {
         assignedUrls.push(url);
       }
-    }
+    },
+    ...windowOverrides
   };
 
   const app = createSettingsApp({
@@ -381,10 +383,25 @@ test("settings app loads the saved endpoint into the field and the save label fo
 });
 
 test("settings app clears the resolver on an empty save without a request", async () => {
+  const notifications = [];
   const harness = createHarness({
     savedResolver: {
       endpoint: "https://resolver.example.net/?token=abc",
       manifest: { fetchedAt: 1, hosts: ["t.co"], features: ["meta"] }
+    },
+    windowOverrides: {
+      BroadcastChannel: class {
+        constructor(name) {
+          assert.equal(name, "clean-my-link-resolver");
+        }
+
+        postMessage(message) {
+          assert.equal(harness.resolverWrites.length, 1);
+          notifications.push(message);
+        }
+
+        close() {}
+      }
     }
   });
   const { app, writes, resolverWrites, fetchCalls, assignedUrls } = harness;
@@ -395,6 +412,7 @@ test("settings app clears the resolver on an empty save without a request", asyn
 
   assert.equal(writes.length, 1);
   assert.deepEqual(resolverWrites, [{ endpoint: null, manifest: null }]);
+  assert.deepEqual(notifications, [null]);
   assert.deepEqual(fetchCalls, []);
   assert.deepEqual(assignedUrls, ["/"]);
 });

@@ -633,6 +633,8 @@ automated:
       - the answer is merged and not replaced, so local-only entries stay, a remote entry and a late title arrive, the list is written once and re-rendered with nothing marked new, and no status changes
       - an answer that changes nothing writes nothing and does not re-render; 403, 429, 502, a body without entries, and a thrown fetch all leave the history, the status, and the error log alone
       - focus, visibilitychange to visible, and online each start a full sync, and going hidden starts none
+      - a change notification aborts old resolver requests and starts sync with the saved address; a late response from the old address leaves history alone
+      - focus reloads the saved settings and skips sync after the resolver has been removed in another tab
       - one full sync runs at a time; requests during one make no second request when the local list did not change meanwhile, and exactly one more, with the link saved meanwhile in it, when it did
       - a clean pushes the one entry it saved, with keepalive true and a body under 64 KB, after the clipboard, the status, the history write, and the render are done, without waiting for any answer
       - the push's answer merges a link from another device in place, and a late title makes a second push with the same timestamp and the title
@@ -641,7 +643,7 @@ automated:
       - an untrusted answer is normalised, its bad and expired entries dropped, and the list capped at the newest 100
       - a manifest without history, a refreshed manifest that lost it, onLine false, and no resolver all mean no history request; a refreshed manifest that gained it starts the first sync
       - a link cleaned offline under a personal address is associated with that address and syncs on reconnect
-      - pagehide aborts the full sync's signal, stops a queued run, writes nothing, and leaves the keepalive push's signal alone; the next focus syncs again
+      - pagehide aborts the full sync, stops a queued run, writes nothing, and leaves the keepalive push alone; restoring the cached page reloads settings and syncs again
 
   - id: settings-controller-domain-settings
 

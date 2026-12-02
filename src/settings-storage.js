@@ -56,6 +56,14 @@ export function domainTransformSettingsEqual(left, right) {
 export const resolverSettingsStorageKey = "clean-my-link-resolver";
 export const resolverSettingsVersion = 1;
 
+export function openResolverSettingsChannel(windowObject) {
+  try {
+    return new windowObject.BroadcastChannel(resolverSettingsStorageKey);
+  } catch {
+    return null;
+  }
+}
+
 const localHostnames = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 function stringArray(value) {

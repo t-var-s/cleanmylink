@@ -25,6 +25,10 @@ function createMemoryStorage() {
 
     setItem(key, value) {
       data.set(key, String(value));
+    },
+
+    removeItem(key) {
+      data.delete(key);
     }
   };
 }
@@ -33,7 +37,7 @@ function createFakeDatabase(seed = {}) {
   const data = new Map(Object.entries(seed));
   const writes = [];
 
-  return {
+  const database = {
     writes,
 
     async get(storeName, key) {
@@ -43,8 +47,27 @@ function createFakeDatabase(seed = {}) {
     async put(storeName, value, key) {
       data.set(key, value);
       writes.push({ storeName, key, value });
+    },
+
+    async add(storeName, value, key) {
+      if (data.has(key)) {
+        throw new DOMException("Key already exists", "ConstraintError");
+      }
+      await database.put(storeName, value, key);
+    },
+
+    transaction(storeName, mode) {
+      assert.equal(mode, "readwrite");
+      return {
+        store: {
+          get: (key) => database.get(storeName, key),
+          put: (value, key) => database.put(storeName, value, key)
+        },
+        done: Promise.resolve()
+      };
     }
   };
+  return database;
 }
 
 test("storage adapter persists only domain transform settings", async () => {
@@ -294,6 +317,35 @@ test("resolver settings round-trip through the local storage adapter", async () 
     manifest: null
   });
   assert.deepEqual(await storage.readResolverSettings(), getDefaultResolverSettings());
+});
+
+test("manifest caching updates the saved address only while that address is current", async () => {
+  const original = { endpoint: "https://original.example/", manifest: { fetchedAt: 1, hosts: [], features: [] } };
+  const replacement = { ...original, endpoint: "https://replacement.example/" };
+  const fresh = { fetchedAt: 2, hosts: ["bit.ly"], features: ["meta"] };
+  const localStorage = createMemoryStorage();
+  const database = createFakeDatabase();
+  const adapters = [
+    createStorageAdapter({ openDatabase: async () => database }),
+    createStorageAdapter({
+      openDatabase: async () => { throw new Error("IndexedDB unavailable"); },
+      fallbackStorageObject: localStorage
+    })
+  ];
+
+  for (const storage of adapters) {
+    await storage.writeResolverSettings(original);
+    assert.equal(await storage.cacheResolverManifest(original.endpoint, fresh), true);
+    assert.deepEqual(await storage.readResolverSettings(), { ...original, manifest: fresh });
+
+    await storage.writeResolverSettings(replacement);
+    assert.equal(await storage.cacheResolverManifest(original.endpoint, fresh), false);
+    assert.deepEqual(await storage.readResolverSettings(), replacement);
+
+    await storage.writeResolverSettings(getDefaultResolverSettings());
+    assert.equal(await storage.cacheResolverManifest(replacement.endpoint, fresh), false);
+    assert.deepEqual(await storage.readResolverSettings(), getDefaultResolverSettings());
+  }
 });
 
 test("malformed resolver settings fall back to unset", async () => {

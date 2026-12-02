@@ -6,6 +6,7 @@ import {
   getDefaultDomainTransformSettings,
   getDefaultResolverSettings,
   normalizeResolverSettings,
+  openResolverSettingsChannel,
   parseResolverEndpoint,
   resolverEndpointsEqual
 } from "./settings-storage.js";
@@ -231,6 +232,9 @@ export function createSettingsApp({
           return false;
         }
 
+        const channel = openResolverSettingsChannel(windowObject);
+        channel?.postMessage(null);
+        channel?.close();
         app.state.savedResolver = normalizeResolverSettings(settings);
         app.state.draftEndpoint = app.state.savedResolver.endpoint ?? "";
         app.ui.syncSaveLabel();

@@ -223,6 +223,7 @@ function createHarness({
   const historyWrites = [];
   const clipboardWrites = [];
   const resolverWrites = [];
+  let savedResolverSettings = resolverSettings;
   const fetchCalls = [];
   const errors = [];
   const navigatorObject = {
@@ -254,11 +255,20 @@ function createHarness({
     },
 
     async readResolverSettings() {
-      return structuredClone(resolverSettings);
+      return structuredClone(savedResolverSettings);
     },
 
     async writeResolverSettings(settings) {
+      savedResolverSettings = structuredClone(settings);
       resolverWrites.push(structuredClone(settings));
+    },
+
+    async cacheResolverManifest(endpoint, manifest) {
+      if (savedResolverSettings.endpoint !== endpoint) {
+        return false;
+      }
+      await storage.writeResolverSettings({ endpoint, manifest });
+      return true;
     },
 
     ...storageOverrides
@@ -1947,6 +1957,23 @@ test("app keeps the cached manifest when the refresh fails and shows nothing", a
 
 });
 
+test("a slow startup manifest cannot restore a resolver replaced in another tab", async () => {
+  const resolver = createResolverFetch();
+  const original = { endpoint: "https://resolver.example.net/?token=old", manifest: listedManifest };
+  const replacement = { endpoint: "https://new.example.net/", manifest: listedManifest };
+  const { app, storage, resolverWrites } = createHarness({ resolverSettings: original, fetch: resolver.fetch });
+
+  await app.init();
+  assert.equal(resolver.calls[0].url, original.endpoint);
+  await storage.writeResolverSettings(replacement);
+  answerManifest(resolver.calls[0]);
+
+  assert.equal(await app.state.manifestRefresh, false);
+  assert.equal(await app.state.startSync, false);
+  assert.deepEqual(resolverWrites, [replacement]);
+  assert.deepEqual(app.state.resolverSettings, replacement);
+});
+
 test("app skips the manifest refresh without a resolver or while offline", async () => {
   const unset = createHarness();
   await unset.app.init();
@@ -2851,6 +2878,51 @@ test("app runs a full sync on focus, on becoming visible, and on coming back onl
   assert.deepEqual(errors, []);
 });
 
+test("other-tab resolver changes stop old requests and resume history with the saved address", async () => {
+  let onMessage;
+  const harness = createSyncHarness({
+    windowOverrides: {
+      BroadcastChannel: class {
+        addEventListener(type, handler) {
+          assert.equal(type, "message");
+          onMessage = handler;
+        }
+      }
+    }
+  });
+  const { app, documentObject, windowObject, storage, resolver, clock, errors } = harness;
+  await initWithSync(harness);
+  await pasteOnPage(documentObject, "https://example.com/first");
+  const [resolve, push] = resolver.calls;
+
+  await windowObject.dispatchEvent({ type: "focus" });
+  const previous = resolver.calls.at(-1);
+  const endpoint = "https://other-resolver.example/?token=new";
+  await storage.writeResolverSettings({ endpoint, manifest: syncManifest });
+  await onMessage();
+
+  assert.equal(resolve.init.signal.aborted, true);
+  assert.equal(previous.init.signal.aborted, true);
+  assert.equal(push.init.signal.aborted, false, "an already-sent keepalive push is left alone");
+  const next = resolver.calls.at(-1);
+  assert.equal(next.url, `${endpoint}&history=1`);
+  assert.deepEqual(sentEntries(next), []);
+
+  const late = { url: "https://example.com/late", timestamp: Date.now() };
+  push.answer(200, { version: 1, entries: [late] });
+  next.answer(200, { version: 1, entries: [] });
+  await app.state.syncRun;
+  assert.deepEqual(app.state.historyEntries.map(({ url }) => url), ["https://example.com/first"]);
+
+  await storage.writeResolverSettings({ endpoint: null, manifest: null });
+  const total = resolver.calls.length;
+  await windowObject.dispatchEvent({ type: "focus" });
+  assert.equal(resolver.calls.length, total);
+  assert.equal(app.resolver.isConfigured(), false);
+  await clock.advance(2000);
+  assert.deepEqual(errors, []);
+});
+
 test("app pushes the one entry a clean saved with keepalive, without the clean waiting, and again when its title arrives", async () => {
   const now = Date.now();
   const older = { url: "https://example.com/older", timestamp: now - 60_000 };
@@ -3076,8 +3148,8 @@ test("app aborts the full sync on page hide and leaves the keepalive push alone"
   assert.equal(historyCalls(resolver).length, 2, "the queued run does not start after the page is hidden");
   assert.equal(historyWrites.length, writes);
 
-  // Back from the page cache, the next sync runs as usual.
-  await windowObject.dispatchEvent({ type: "focus" });
+  // Restoring from the page cache reloads settings and resumes sync.
+  await windowObject.dispatchEvent({ type: "pageshow", persisted: true });
   assert.equal(historyCalls(resolver).length, 3);
   historyCalls(resolver)[2].answer(200, { version: 1, entries: [] });
   await app.state.syncRun;

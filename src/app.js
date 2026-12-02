@@ -1,6 +1,10 @@
 import * as sharedTransforms from "./transforms.js";
 import { createStorageAdapter } from "./storage.js";
-import { composeEnabledTransforms, getDefaultResolverSettings } from "./settings-storage.js";
+import {
+  composeEnabledTransforms,
+  getDefaultResolverSettings,
+  openResolverSettingsChannel
+} from "./settings-storage.js";
 import { diffSegments } from "./diff.js";
 import { createResolver, normalizeMeta } from "./resolver.js";
 import { entriesEqual, entriesForResolver, mergeResolverEntries, resolverHistoryId } from "./sync.js";
@@ -98,6 +102,7 @@ export function createApp({
       enabledTransforms: sharedTransforms.defaultEnabledTransforms,
       resolverSettings: getDefaultResolverSettings(),
       resolverHistoryId: undefined,
+      resolverSettingsLoad: null,
       manifestRefresh: null,
       // Resolve requests in flight, keyed by the offline-cleaned URL.
       pendingResolves: new Map(),
@@ -106,7 +111,8 @@ export function createApp({
       syncRun: null,
       syncAgain: false,
       syncController: null,
-      startSync: null
+      startSync: null,
+      pageHidden: false
     },
 
     transforms: sharedTransforms,
@@ -121,16 +127,36 @@ export function createApp({
     }),
 
     resolving: {
-      async loadSettings() {
+      async readSettings() {
         try {
-          app.state.resolverSettings = await app.storage.readResolverSettings();
+          return await app.storage.readResolverSettings();
         } catch (error) {
-          app.state.resolverSettings = getDefaultResolverSettings();
           consoleObject.error("Resolver settings storage read failed", error);
+          return getDefaultResolverSettings();
         }
+      },
 
-        app.state.resolverHistoryId = await resolverHistoryId(app.state.resolverSettings.endpoint)
-          .catch(() => undefined);
+      loadSettings() {
+        const loading = app.resolving.readSettings().then(async (settings) => {
+          const changed = settings.endpoint !== app.state.resolverSettings.endpoint;
+          const historyId = changed
+            ? await resolverHistoryId(settings.endpoint).catch(() => undefined)
+            : app.state.resolverHistoryId;
+
+          // A newer read may have started while storage or the digest was pending.
+          if (app.state.resolverSettingsLoad !== loading) {
+            return app.state.resolverSettingsLoad;
+          }
+
+          if (changed) {
+            app.resolving.abortAll();
+            app.syncing.abort();
+          }
+          app.state.resolverSettings = settings;
+          app.state.resolverHistoryId = historyId;
+        });
+        app.state.resolverSettingsLoad = loading;
+        return loading;
       },
 
       // Refetches the manifest in the background on app start, so the host
@@ -142,22 +168,15 @@ export function createApp({
           return false;
         }
 
-        let manifest;
+        const manifest = await app.resolver.fetchManifest(endpoint).catch(() => null);
         try {
-          manifest = await app.resolver.fetchManifest(endpoint);
-        } catch {
-          return false;
-        }
-
-        app.state.resolverSettings = { endpoint, manifest };
-
-        try {
-          await app.storage.writeResolverSettings(app.state.resolverSettings);
+          return manifest !== null && await app.storage.cacheResolverManifest(endpoint, manifest);
         } catch (error) {
           consoleObject.error("Resolver settings storage write failed", error);
+          return false;
+        } finally {
+          await app.resolving.loadSettings();
         }
-
-        return true;
       },
 
       // The cleaning flow's side of the resolver: one request per clean,
@@ -290,13 +309,20 @@ export function createApp({
         return Boolean(app.syncing.activeResolverId()) && navigatorObject.onLine !== false;
       },
 
+      async resume() {
+        await app.resolving.loadSettings();
+        if (!app.state.pageHidden && documentObject.visibilityState !== "hidden") {
+          app.syncing.full();
+        }
+      },
+
       // A full sync sends this address's entries that may leave the device and
       // merges the answer. One runs at a time. A request during one runs
       // once more after it only when the local list changed meanwhile, so
       // that change is sent; the events that arrive together when the app
       // returns to the front, focus and visibility, make one request.
       full() {
-        if (!app.syncing.isEnabled()) {
+        if (app.state.pageHidden || !app.syncing.isEnabled()) {
           return Promise.resolve(false);
         }
 
@@ -312,7 +338,9 @@ export function createApp({
             return false;
           })
           .finally(() => {
-            app.state.syncRun = null;
+            if (app.state.syncRun === run) {
+              app.state.syncRun = null;
+            }
           });
 
         app.state.syncRun = run;
@@ -336,10 +364,6 @@ export function createApp({
             { signal: controller.signal, timeoutMs: app.config.syncTimeoutMs }
           );
 
-          if (app.state.syncController === controller) {
-            app.state.syncController = null;
-          }
-
           // Read before the answer is merged: what differs from what was
           // sent can only have changed on this device while the request ran.
           const stale = !entriesEqual(sent, entriesForResolver(app.state.historyEntries, resolverId));
@@ -348,6 +372,10 @@ export function createApp({
             changed = (await app.syncing.apply(answer, resolverId)) || changed;
           }
 
+          if (controller.signal.aborted) {
+            return changed;
+          }
+          app.state.syncController = null;
           again = app.state.syncAgain && stale && app.syncing.isEnabled();
         } while (again);
 
@@ -389,6 +417,10 @@ export function createApp({
       // checks. Renders only when the list changed, with no new entry marked,
       // which animates nothing.
       async apply(incoming, resolverId) {
+        if (resolverId !== app.syncing.activeResolverId()) {
+          return false;
+        }
+
         const current = app.state.historyEntries;
         const merged = mergeResolverEntries(current, incoming, resolverId, Date.now(), {
           ttlMs: app.config.historyTtlMs,
@@ -413,6 +445,7 @@ export function createApp({
         app.state.syncAgain = false;
         app.state.syncController?.abort();
         app.state.syncController = null;
+        app.state.syncRun = null;
       }
     },
 
@@ -1604,7 +1637,7 @@ export function createApp({
 
         windowObject.addEventListener("focus", () => {
           app.pwa.checkForUpdate();
-          app.syncing.full();
+          return app.syncing.resume();
         });
 
         windowObject.addEventListener("online", () => {
@@ -1613,7 +1646,7 @@ export function createApp({
           }
 
           app.pwa.checkForUpdate();
-          app.syncing.full();
+          return app.syncing.resume();
         });
 
         windowObject.addEventListener("offline", () => {
@@ -1625,11 +1658,28 @@ export function createApp({
         documentObject.addEventListener("visibilitychange", () => {
           if (documentObject.visibilityState === "visible") {
             app.pwa.checkForUpdate();
-            app.syncing.full();
+            return app.syncing.resume();
+          }
+        });
+
+        function listenForResolverChanges() {
+          const channel = openResolverSettingsChannel(windowObject);
+          channel?.addEventListener("message", app.syncing.resume);
+          return channel;
+        }
+        let resolverChannel = listenForResolverChanges();
+
+        windowObject.addEventListener("pageshow", ({ persisted }) => {
+          app.state.pageHidden = false;
+          if (persisted) {
+            resolverChannel = listenForResolverChanges();
+            return app.syncing.resume();
           }
         });
 
         windowObject.addEventListener("pagehide", () => {
+          app.state.pageHidden = true;
+          resolverChannel?.close();
           app.resolving.abortAll();
           app.syncing.abort();
         });
