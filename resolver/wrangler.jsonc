@@ -22,6 +22,14 @@
   "ratelimits": [
     { "name": "RESOLVER_LIMITER", "namespace_id": "7301", "simple": { "limit": 60, "period": 60 } }
   ],
+  // Where the personal token's saved history lives: one SQLite-backed Durable
+  // Object, which the free plan allows. Up to 100 links for up to 72 hours;
+  // an alarm removes them when they expire. Without this block and the
+  // migration below the resolver keeps no history and says so in its manifest.
+  "durable_objects": {
+    "bindings": [{ "name": "RESOLVER_HISTORY", "class_name": "HistoryStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HistoryStore"] }],
   "vars": {
     "RESOLVER_HOSTS": "t.co,bit.ly,vm.tiktok.com,vt.tiktok.com,xhslink.com,xhslink.cn,xhsurl.com,xhsurl.cn",
     "RESOLVER_ORIGINS": "https://cleanmylink.viewfromtheweb.com,http://localhost:5173,http://localhost:4173"
