@@ -49,6 +49,27 @@ describe("log line", () => {
     }
   });
 
+  it("logs a refused request as 429 with no hops", async () => {
+    const { app, lines } = appWith(entries, { now: () => 0, limit: async () => false });
+    await app.request(resolveUrl(LINK), {}, BASE_ENV);
+    expect(lines).toEqual(["GET 429 bit.ly 0 hops 0 ms"]);
+  });
+
+  it("writes only `limiter error` for a failing limiter, and the ordinary line", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const limit = () => {
+        throw new Error(`limiter down for ${TOKEN} and ${LINK}`);
+      };
+      const { app, lines } = appWith(entries, { now: () => 0, limit });
+      await app.request(resolveUrl(LINK), {}, BASE_ENV);
+      expect(spy.mock.calls).toEqual([["limiter error"]]);
+      expect(lines).toEqual(["GET 200 bit.ly 2 hops 0 ms"]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("writes to console.log by default", async () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
