@@ -995,6 +995,23 @@ manual_verified:
       - mobile layout renders older cleaned links above newer ones and keeps the newest near the action panel
       - desktop layout renders newest links first
 
+  - id: browser-desktop-panel-stays-centred
+    type: browser
+    tool: playwright-cli
+    device: headless Chromium, 1440x800, verified 2026-12-02 with one cleaned link and eleven copies of its list item added to the DOM
+    setup:
+      - start the app with npm run start
+      - have enough history entries that the history section is taller than the window
+    steps:
+      - view the app at a desktop viewport wider than 960px
+      - scroll the page partway and then to the end
+      - reload with a single history entry
+    expected:
+      - the action panel's vertical centre is at half the window height at every scroll position
+      - the history scrolls with the page beside it
+      - with a history shorter than the window the page does not scroll and both the panel and the history are centred
+      - the mobile layout is unchanged, with the hero stage in normal flow
+
   - id: browser-safe-history-links
     type: browser
     tool: playwright-cli
