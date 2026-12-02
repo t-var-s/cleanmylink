@@ -207,3 +207,5 @@ The settings page has a `Your link resolver` field below the domain transformati
 - While the check runs the save button is disabled and its label reads `Checking the resolver...`.
 - Emptying the field and saving removes the resolver without any request.
 - The save label reads `Save changes and go back to cleaning` when either the toggles or the address differ from what is saved.
+
+A backend can have two types of token. A shared token can only resolve links as already described. A personal token also syncs history between clients.
