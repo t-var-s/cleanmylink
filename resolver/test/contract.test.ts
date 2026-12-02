@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { Deps } from "../src/app";
 import { ORIGIN, TOKEN, appWith, resolveUrl, tick, type UpstreamEntry } from "./helpers";
 
 interface Fixture {
@@ -26,8 +27,11 @@ const fixtures: Fixture[] = readdirSync(contractDir)
 const PENDING: string[] = [];
 
 // Fixtures for optional features this resolver does not implement.
-const NOT_IMPLEMENTED: Record<string, string> = {
-  "error-rate-limited": "rate limiting is optional and not implemented",
+const NOT_IMPLEMENTED: Record<string, string> = {};
+
+// Fixtures played with extra deps. Every other fixture gets no limiter.
+const DEPS: Record<string, Omit<Deps, "fetch">> = {
+  "error-rate-limited": { limit: async () => false },
 };
 
 // A hop timeout of a few milliseconds, so error-timeout takes no real time.
@@ -46,7 +50,7 @@ function expectedBody(fixture: Fixture): Record<string, unknown> {
 describe("contract fixtures", () => {
   it("has fixtures to play", () => {
     expect(fixtures.length).toBeGreaterThan(10);
-    for (const name of [...PENDING, ...Object.keys(NOT_IMPLEMENTED)]) {
+    for (const name of [...PENDING, ...Object.keys(NOT_IMPLEMENTED), ...Object.keys(DEPS)]) {
       expect(fixtures.map((fixture) => fixture.name)).toContain(name);
     }
   });
@@ -61,7 +65,7 @@ describe("contract fixtures", () => {
 
     const test = PENDING.includes(fixture.name) ? it.fails : it;
     test(fixture.name, async () => {
-      const { app, upstream } = appWith(fixture.upstream);
+      const { app, upstream } = appWith(fixture.upstream, DEPS[fixture.name]);
       const method = fixture.request.method ?? "GET";
       const response = await app.request(
         resolveUrl(fixture.request.url, fixture.request.token ?? TOKEN),
