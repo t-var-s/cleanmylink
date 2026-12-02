@@ -1257,6 +1257,26 @@ manual_verified:
       - the refused requests log GET 429 example.com 0 hops, and no line holds the token or writes "limiter error"
     observed: as expected; the 70 resolves took 21 s, the repeat of ?n=70 was refused too, and the log held one line per request
 
+  - id: resolver-rate-limit-deployed
+    type: script
+    tool: node script against the author's Worker
+    verified_on: 2026-12-02
+    build: ee55f94
+    device: the author's Worker on its custom domain, after npm run deploy:local, requests from one location
+    setup:
+      - deploy with npm run deploy:local; the output lists env.RESOLVER_LIMITER (60 requests/60s) as a Rate Limit binding
+      - wait some seconds before judging errors; in the spike, a few requests right after the deploy that added the binding answered neither 200 nor 429
+    steps:
+      - request the manifest with a wrong token and with the production token
+      - resolve https://bit.ly/2QglpGx
+      - resolve 80 different links, https://example.com/?burst=<run>&n=1 to 80, one after another, then the last again, then the manifest
+    expected:
+      - 401 for the wrong token and the manifest for the production token, so the secret survived the deploy
+      - the bit.ly link answers 200 with expanded true
+      - the burst answers 200 until about 60 resolves in the minute, then 429 with the error-rate-limited body; the deployed limit is approximate, so a few more may pass
+      - nothing answers other than 200 or 429, and the manifest still answers 200 after the burst
+    observed: as expected, about 25 s after the deploy; the bit.ly link expanded to its bizjournals.com article in 346 ms without meta, and the burst took 21 s and answered 61 times 200 then 19 times 429, the bit.ly resolve 40 s earlier likely counting in the same minute
+
 known_failures:
   - id: ios-keyboard-gap
     observed_on: 2026-10-05
@@ -1268,9 +1288,8 @@ known_failures:
     status: historical. a2607e4 removed the text field, the visual viewport code, and the keyboard with it, so the condition cannot occur. Kept as the record of why the app never opens the on-screen keyboard
 
 gaps:
-  - "the rate limit on the author's Worker: after npm run deploy:local, the deploy output lists RESOLVER_LIMITER as a Rate Limit binding, the app still expands a bit.ly link, and a scripted burst of more than 60 different links within a minute gets 429. Wait some seconds after the deploy before judging errors: in the spike, a few requests right after the deploy that added the binding answered neither 200 nor 429. Deployed, the limit is approximate, so a few more than 60 may pass"
   - "the rate limit across Cloudflare locations: counters are per location by Cloudflare's documentation, and neither the spike nor any test has sent one token's requests through two locations"
-  - "resolver in production after the first deploy from resolver/ on 2026-11-30: the statuses and CORS headers were checked without the token, and the secret and custom domain are in place. A resolve with the production token has not been checked: clean one short link, such as a bit.ly link, through the production app and confirm it expands and gets a title in history."
+  - "resolver in production after the first deploy from resolver/ on 2026-11-30: the statuses and CORS headers were checked without the token, and the secret and custom domain are in place. A resolve with the production token was checked straight against the Worker on 2026-12-02, in resolver-rate-limit-deployed; through the production app it has not been: clean one short link, such as a bit.ly link, through the app and confirm it expands and gets a title in history."
   - "resolver deploy to workers.dev on a fresh Cloudflare account, the path the resolver README gives a self-hoster, has not been run."
   - "iOS home-screen app: the paste target with a junk link, an unchanged link, plain text, and an empty clipboard, after accepting Update Now. Safari on the same iPhone verified the junk-link path on 2026-10-07 with builds a2607e4 and 21c4660, with the write-back inside the tap and no Copy control"
   - "iOS Safari: the unchanged link, plain text, and empty clipboard cases on the target"
