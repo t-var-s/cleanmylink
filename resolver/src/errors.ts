@@ -2,8 +2,10 @@
 
 export const ERROR_STATUS = {
   "bad-url": 400,
+  "bad-body": 400,
   "bad-token": 401,
   blocked: 403,
+  "no-history": 403,
   method: 405,
   "too-large": 413,
   "rate-limited": 429,

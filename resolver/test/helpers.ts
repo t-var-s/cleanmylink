@@ -1,9 +1,12 @@
-// Test helpers: an in-process fake upstream keyed by URL, and request builders.
+// Test helpers: an in-process fake upstream keyed by URL, an in-memory
+// history store, and request builders.
 
 import { createApp, type Deps } from "../src/app";
 import type { Fetch } from "../src/chain";
+import { mergeHistory, type HistoryEntry, type HistoryStore, type MergeResult } from "../src/history";
 
 export const TOKEN = "test-token";
+export const SHARED_TOKEN = "test-shared-token";
 export const ORIGIN = "https://cleanmylink.viewfromtheweb.com";
 export const ENDPOINT = `https://resolver.test/?token=${TOKEN}`;
 
@@ -112,10 +115,48 @@ export function encodeBody(body: string, headers: Record<string, string>): Uint8
 }
 
 export const BASE_ENV = { RESOLVER_TOKEN: TOKEN };
+export const SHARED_ENV = { ...BASE_ENV, RESOLVER_SHARED_TOKEN: SHARED_TOKEN };
 
 export function resolveUrl(url: string | null, token = TOKEN): string {
   const base = `https://resolver.test/?token=${encodeURIComponent(token)}`;
   return url === null ? base : `${base}&url=${encodeURIComponent(url)}`;
+}
+
+// The address of a history request, to be sent with POST.
+export function historyUrl(token = TOKEN): string {
+  return `${resolveUrl(null, token)}&history=1`;
+}
+
+export function historyRequest(entries: unknown, token = TOKEN): [string, RequestInit] {
+  return [historyUrl(token), { method: "POST", body: JSON.stringify({ version: 1, entries }) }];
+}
+
+export interface MemoryStore {
+  store: HistoryStore;
+  // The saved list, as the store holds it now.
+  entries: () => HistoryEntry[];
+  // One record per sync: what came in, the clock, and what the merge asked
+  // the store to write.
+  syncs: Array<{ incoming: HistoryEntry[]; now: number; result: MergeResult }>;
+}
+
+// A history store in memory, built on mergeHistory() like the Durable Object
+// in src/index.ts, which the tests cannot run.
+export function memoryStore(initial: HistoryEntry[] = []): MemoryStore {
+  let saved = structuredClone(initial);
+  const syncs: MemoryStore["syncs"] = [];
+  return {
+    store: {
+      async sync(incoming, now) {
+        const result = mergeHistory(saved, incoming, now);
+        syncs.push({ incoming, now, result });
+        saved = structuredClone(result.entries);
+        return result.entries;
+      },
+    },
+    entries: () => structuredClone(saved),
+    syncs,
+  };
 }
 
 export function appWith(entries: UpstreamEntry[] = [], deps: Omit<Deps, "fetch"> = {}) {

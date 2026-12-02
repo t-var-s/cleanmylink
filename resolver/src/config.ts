@@ -4,8 +4,15 @@
 
 export type ResolverEnv = Record<string, unknown>;
 
+// What a token may do. The personal token is the owner's; the shared one, when
+// set, is for a few people the owner trusts and can only resolve links.
+export type Role = "personal" | "shared";
+
 export interface Config {
   token: string;
+  // The optional second token, or null when RESOLVER_SHARED_TOKEN is unset or
+  // empty.
+  sharedToken: string | null;
   hosts: string[];
   origins: string[];
   maxHops: number;
@@ -55,6 +62,12 @@ function parseConfig(env: ResolverEnv): ConfigResult {
     if (token === undefined || token === "") {
       throw new ConfigProblem("RESOLVER_TOKEN is not set");
     }
+    const sharedToken = text(env, "RESOLVER_SHARED_TOKEN") || null;
+    if (sharedToken === token) {
+      // One value for both would make the owner's address a shared one, or
+      // the group's a personal one, depending on which check came first.
+      throw new ConfigProblem("RESOLVER_SHARED_TOKEN must differ from RESOLVER_TOKEN");
+    }
     const hosts = list(env.RESOLVER_HOSTS, DEFAULT_HOSTS).map((host) => {
       const lower = host.toLowerCase();
       if (!isPlainHostname(lower)) {
@@ -64,6 +77,7 @@ function parseConfig(env: ResolverEnv): ConfigResult {
     });
     const config: Config = {
       token,
+      sharedToken,
       hosts,
       origins,
       maxHops: integer(env, "RESOLVER_MAX_HOPS", 5, 1),
@@ -119,6 +133,10 @@ function isPlainHostname(host: string): boolean {
   }
 }
 
-export function features(config: Config): string[] {
-  return config.hosts.length > 0 ? ["redirects", "meta"] : ["meta"];
+// `history` is listed only for the personal token on a resolver that has a
+// store, so a client never offers to sync where it would be refused.
+export function features(config: Config, role: Role, hasHistory: boolean): string[] {
+  const list = config.hosts.length > 0 ? ["redirects", "meta"] : ["meta"];
+  if (role === "personal" && hasHistory) list.push("history");
+  return list;
 }

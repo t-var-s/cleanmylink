@@ -1,12 +1,25 @@
 // Plays every fixture in the repository's contract/ through the app with a
-// fake upstream built from the fixture's `upstream` array. The app's own
-// test/resolver.test.js plays the same files through the client.
+// fake upstream built from the fixture's `upstream` array, and every fixture
+// in contract/history/ with an in-memory store holding the fixture's `stored`
+// list. The app's own test/resolver.test.js and test/sync.test.js play the
+// same files through the client.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Deps } from "../src/app";
-import { ORIGIN, TOKEN, appWith, resolveUrl, tick, type UpstreamEntry } from "./helpers";
+import type { HistoryEntry } from "../src/history";
+import {
+  ORIGIN,
+  SHARED_TOKEN,
+  TOKEN,
+  appWith,
+  historyUrl,
+  memoryStore,
+  resolveUrl,
+  tick,
+  type UpstreamEntry,
+} from "./helpers";
 
 interface Fixture {
   name: string;
@@ -87,4 +100,68 @@ describe("contract fixtures", () => {
       expect(upstream.unsettled()).toEqual([]);
     });
   }
+});
+
+interface HistoryFixture {
+  name: string;
+  now: number;
+  token: "personal" | "shared";
+  stored: HistoryEntry[];
+  request: { method: string; history: boolean; body?: unknown };
+  response: { status: number; body: Record<string, unknown> };
+}
+
+const historyDir = join(contractDir, "history");
+const historyFixtures = readdirSync(historyDir)
+  .filter((file) => file.endsWith(".json"))
+  .sort()
+  .map((file) => ({ file, ...(JSON.parse(readFileSync(join(historyDir, file), "utf8")) as HistoryFixture) }));
+
+describe("history fixtures", () => {
+  it("has fixtures to play, each named after its file", () => {
+    expect(historyFixtures.length).toBeGreaterThanOrEqual(12);
+    for (const fixture of historyFixtures) expect(fixture.file).toBe(`${fixture.name}.json`);
+  });
+
+  for (const fixture of historyFixtures) {
+    it(fixture.name, async () => {
+      const memory = memoryStore(fixture.stored);
+      const { app, upstream } = appWith([], { now: () => fixture.now, history: () => memory.store });
+      const token = fixture.token === "shared" ? SHARED_TOKEN : TOKEN;
+      const { method, body } = fixture.request;
+      const init: RequestInit = { method, headers: { Origin: ORIGIN } };
+      // A string body is sent as it is; any other is sent as JSON.
+      if (body !== undefined) init.body = typeof body === "string" ? body : JSON.stringify(body);
+
+      const response = await app.request(
+        fixture.request.history ? historyUrl(token) : resolveUrl(null, token),
+        init,
+        { ...ENV, RESOLVER_SHARED_TOKEN: SHARED_TOKEN },
+      );
+
+      expect(response.status).toBe(fixture.response.status);
+      expect(await response.json()).toEqual(fixture.response.body);
+      expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(upstream.calls).toEqual([]);
+
+      // What the store holds afterwards is what a 200 answered, and what it
+      // held before for everything else.
+      const expected = fixture.request.history && fixture.response.status === 200
+        ? fixture.response.body.entries
+        : fixture.stored;
+      expect(memory.entries()).toEqual(expected);
+    });
+  }
+
+  it("writes nothing for a push of what is already saved", async () => {
+    const fixture = historyFixtures.find((candidate) => candidate.name === "history-identical")!;
+    const memory = memoryStore(fixture.stored);
+    const { app } = appWith([], { now: () => fixture.now, history: () => memory.store });
+    await app.request(historyUrl(), { method: "POST", body: JSON.stringify(fixture.request.body) }, ENV);
+    expect(memory.syncs).toHaveLength(1);
+    expect(memory.syncs[0]!.result.upserts).toEqual([]);
+    expect(memory.syncs[0]!.result.deletes).toEqual([]);
+  });
 });
