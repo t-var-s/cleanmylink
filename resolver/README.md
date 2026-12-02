@@ -46,7 +46,7 @@ What you may want to change in `wrangler.jsonc`:
 
 ### Other platforms
 
-This project deploys to Cloudflare Workers and nothing else. The code under `src/` uses Web standard APIs and Hono, and only `src/index.ts` is specific to Workers, so another runtime needs only a small entry file. It also needs one thing this code does not do: on Workers, Cloudflare's network refuses to connect a Worker to private addresses, and the resolver relies on that. On Node, Deno, Bun, or a host that does not filter outbound connections, you must add the resolved address check the contract describes, or the resolver can be used to reach the network it runs in. The contract's notes on platforms cover the options.
+This project deploys to Cloudflare Workers and nothing else. The code under `src/` uses Web standard APIs and Hono, and only `src/index.ts` is specific to Workers, so another runtime needs only a small entry file, with a rate limiter of its own or none. It also needs one thing this code does not do: on Workers, Cloudflare's network refuses to connect a Worker to private addresses, and the resolver relies on that. On Node, Deno, Bun, or a host that does not filter outbound connections, you must add the resolved address check the contract describes, or the resolver can be used to reach the network it runs in. The contract's notes on platforms cover the options.
 
 ## Privacy
 
@@ -88,6 +88,8 @@ Environment variables. The token is a secret, set with `npx wrangler secret put 
 
 `features` in the manifest is derived: `redirects` when `RESOLVER_HOSTS` is non-empty, `meta` always. A value that is set but does not parse, such as a non-numeric timeout or a host with a path, answers `500 misconfigured` rather than falling back to the default. Parsing runs per request and is memoised on the `env` object.
 
+The rate limit is a binding, not an environment variable. `RESOLVER_LIMITER` under `ratelimits` in `wrangler.jsonc` holds the limit, 60, and the period, 60 seconds; both live there and not in `vars`, and the period can only be 10 or 60 seconds. `namespace_id` is a number of your choosing: bindings with the same one on an account share their counters. A local configuration must repeat the block. Without it the resolver runs with no limit.
+
 ## Workers notes
 
 - **Outbound safety.** Every hop is checked in code before `fetch`: scheme, ports 80 and 443 only, the reserved hostnames, and literal IP addresses after URL parsing against the contract's blocked ranges, which normalises numeric forms such as `2130706433` and `0x7f.1`. Beyond the contract's list, IPv4-compatible `::/96` and 6to4 `2002::/16` addresses are checked against the IPv4 ranges they embed. **The resolved check is not active**: Workers cannot resolve a name from code, so Cloudflare's network is the control, refusing to connect a Worker to private addresses. A private address reached through DNS therefore fails as a fetch error with `502`, not `403`. DNS over HTTPS from the Worker was considered and rejected: one more round trip per hop, and `fetch` resolves the name again on its own, so it would not stop rebinding. That residual risk is accepted for a single-user service.
@@ -101,12 +103,12 @@ Environment variables. The token is a secret, set with `npx wrangler secret put 
 - **Charsets.** Charset from `Content-Type`, then `<meta charset>` or `<meta http-equiv="content-type">`, then UTF-8; a byte order mark wins over all three. Workers' `TextDecoder` covers the WHATWG encodings, Shift_JIS, GBK, and windows-1252 among them.
 - **No `HTMLRewriter`.** The meta and refresh parsers are a small tokenizer that understands tags, quoted attributes, comments, and raw-text elements such as `<script>` and `<style>`, and stops at `</head>`, `<body>`, or the byte cap. Nothing Workers-only appears outside `src/index.ts`; a test enforces it.
 - **Cache.** Results are cached in memory, keyed by the exact request URL, `200` answers only. The memory belongs to one isolate, which Cloudflare recycles freely, so a hit is a bonus rather than a promise. The Cache API was not used: it is per data centre, and not worth it for one user.
-- **Rate limiting** is not implemented; the contract makes it optional, and the contract harness skips `error-rate-limited`.
+- **Rate limit.** One token can make the Worker fetch at most 60 links a minute; past that it answers `429 rate-limited`. This bounds a leaked token used as a proxy and a client stuck in a loop. It does not protect the free plan's 100,000 requests a day, since the Worker has already run by the time it refuses, and it does not count requests with a wrong token, which fetch nothing. Only a request that is about to fetch counts, `HEAD` included: `OPTIONS`, a wrong token, the manifest, a bad `url`, and a cached answer are never counted or refused. The key is the token's role, never the token. Cloudflare enforces the limit approximately, so a few more may pass in a minute, and keeps the counters per location, so the limit holds in each data centre rather than across them. A limiter that fails lets the request through and writes `limiter error` to the log: the limit guards against accidents, and must not become a way for the resolver to fail. In a test before this was built, a few requests in the first seconds after the deploy that added the binding answered neither `200` nor `429`, for reasons not captured; wait a little after such a deploy before judging it.
 
 ## Code
 
 ```
-src/index.ts         Workers entry: export default createApp()
+src/index.ts         Workers entry: the rate limit binding, createApp({ limit })
 src/app.ts           createApp(deps): config, method, token, CORS, routes, log line
 src/config.ts        env parsing and defaults
 src/chain.ts         the hop loop and the resolve answer
@@ -120,9 +122,9 @@ test/contract.test.ts  plays every fixture in ../contract/ through the app
 test/fixtures/         hand-written pages: other charsets, scripts, the t.co shape
 ```
 
-`createApp(deps)` takes what tests replace: `fetch`, for the fake upstream, `now`, for the cache and the log line, and `log`. The environment arrives per request as Hono's `c.env`, so tests call `app.request(url, init, env)`. Tests run with Vitest in Node and never reach the network. `@cloudflare/vitest-pool-workers`, which runs tests inside workerd, is the addition if a test ever needs the real runtime; none has yet.
+`createApp(deps)` takes what tests replace: `fetch`, for the fake upstream, `now`, for the cache and the log line, `log`, and `limit`, the rate limiter, which `src/index.ts` builds from the binding and tests replace with one that answers as they need. The environment arrives per request as Hono's `c.env`, so tests call `app.request(url, init, env)`. Tests run with Vitest in Node and never reach the network. `@cloudflare/vitest-pool-workers`, which runs tests inside workerd, is the addition if a test ever needs the real runtime; none has yet.
 
-The fixtures in `../contract/` are shared with the app, whose own tests play them through the client. A change to the contract, its fixture, and the resolver code that answers it can be one commit. `test/contract.test.ts` keeps a list of pending fixtures, empty now, and a list of fixtures for optional features this resolver skips.
+The fixtures in `../contract/` are shared with the app, whose own tests play them through the client. A change to the contract, its fixture, and the resolver code that answers it can be one commit. `test/contract.test.ts` keeps a list of pending fixtures and a list of fixtures for optional features to skip, both empty now, and plays `error-rate-limited` with a limiter that refuses.
 
 ## Real links
 
