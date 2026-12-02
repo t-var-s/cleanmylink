@@ -2568,3 +2568,458 @@ test("app shows the expanding status under reduced motion and finishes at once w
   assert.equal(clock.pending, 0);
   assert.deepEqual(errors, []);
 });
+
+// History sync doubles. The manifest lists the history feature, as a
+// personal address's does; the fetch double is the resolver flow's, answered
+// by hand.
+const syncManifest = { fetchedAt: 1, hosts: ["bit.ly", "t.co"], features: ["redirects", "meta", "history"] };
+
+function createSyncHarness({ features = syncManifest.features, ...options } = {}) {
+  const resolver = createResolverFetch();
+  const harness = createHarness({
+    resolverSettings: { endpoint: resolverEndpoint, manifest: { ...syncManifest, features } },
+    fetch: resolver.fetch,
+    ...options
+  });
+
+  return { ...harness, resolver };
+}
+
+function isHistoryCall(call) {
+  return new URL(call.url).searchParams.has("history");
+}
+
+function historyCalls(resolver) {
+  return resolver.calls.filter(isHistoryCall);
+}
+
+function sentEntries(call) {
+  return JSON.parse(call.init.body).entries;
+}
+
+function answerManifest(call, features = syncManifest.features) {
+  call.answer(200, {
+    service: "cleanmylink-resolver",
+    version: 1,
+    hosts: syncManifest.hosts,
+    features
+  });
+}
+
+// Starts the app, answers the manifest refresh, and answers the sync that
+// follows it: with the given list, or by default with what was sent, as a
+// resolver whose saved list already equals the device's. The calls are then
+// cleared, so a test counts only its own.
+async function initWithSync(harness, answer) {
+  await harness.app.init();
+  answerManifest(harness.resolver.calls[0]);
+  await harness.app.state.manifestRefresh;
+  await flush();
+  const [first] = historyCalls(harness.resolver);
+  first.answer(200, { version: 1, entries: answer ?? sentEntries(first) });
+  await harness.app.state.startSync;
+  harness.resolver.calls.length = 0;
+  return first;
+}
+
+function trackStatuses(app) {
+  const statuses = [];
+  const original = app.ui.setStatusText;
+  app.ui.setStatusText = (text) => {
+    statuses.push(text);
+    original(text);
+  };
+  return statuses;
+}
+
+test("app syncs the whole history after the manifest refresh on start and merges the answer", async () => {
+  const now = Date.now();
+  const local = { url: "https://example.com/local", timestamp: now - 60_000, meta: { title: "Local" } };
+  const both = { url: "https://example.com/both", timestamp: now - 120_000 };
+  const fragment = { url: "https://example.com/docs#install", timestamp: now - 180_000 };
+  const credentials = { url: "https://user:pass@example.com/private", timestamp: now - 240_000 };
+  const remote = { url: "https://example.com/remote", timestamp: now - 90_000, meta: { title: "From the phone" } };
+  const harness = createSyncHarness({ historyEntries: [local, both, fragment, credentials] });
+  const { app, documentObject, resolver, historyWrites, errors } = harness;
+  const list = documentObject.querySelector("#history-list");
+  const statuses = trackStatuses(app);
+
+  await app.init();
+  assert.equal(resolver.calls.length, 1, "only the manifest refresh until it settles");
+  assert.equal(isHistoryCall(resolver.calls[0]), false);
+  assert.equal(list.children.length, 4);
+
+  answerManifest(resolver.calls[0]);
+  await app.state.manifestRefresh;
+  await flush();
+
+  assert.equal(resolver.calls.length, 2);
+  const call = resolver.calls[1];
+  const requested = new URL(call.url);
+  assert.deepEqual([...requested.searchParams.entries()], [["token", "abc"], ["history", "1"]]);
+  assert.equal(call.init.method, "POST");
+  assert.equal(call.init.headers, undefined);
+  assert.equal(call.init.credentials, "omit");
+  assert.equal(call.init.keepalive, false);
+  // Every local entry but the two that never leave the device.
+  assert.deepEqual(JSON.parse(call.init.body), { version: 1, entries: [local, both] });
+
+  const writesBefore = historyWrites.length;
+  call.answer(200, { version: 1, entries: [remote, { ...both, meta: { title: "A late title" } }] });
+  assert.equal(await app.state.startSync, true);
+
+  // Merged, not replaced: the entries the resolver does not have stay.
+  assert.deepEqual(app.state.historyEntries, [
+    local,
+    remote,
+    { ...both, meta: { title: "A late title" } },
+    fragment,
+    credentials
+  ]);
+  assert.equal(historyWrites.length, writesBefore + 1);
+  assert.deepEqual(historyWrites.at(-1), app.state.historyEntries);
+  assert.equal(list.children.length, 5);
+  assert.ok(list.children.every((item) => item.className === "history-item"), "nothing is marked new");
+  assert.equal(list.classes.has("is-entering"), false);
+  assert.deepEqual(statuses, []);
+  assert.equal(app.state.syncRun, null);
+  assert.deepEqual(errors, []);
+});
+
+test("app leaves the history alone when the answer changes nothing, and shows nothing when the sync fails", async () => {
+  const now = Date.now();
+  const local = [
+    { url: "https://example.com/a", timestamp: now - 60_000, meta: { title: "A" } },
+    { url: "https://example.com/b", timestamp: now - 120_000 }
+  ];
+  const harness = createSyncHarness({ historyEntries: local });
+  const { app, documentObject, windowObject, resolver, historyWrites, errors } = harness;
+  const list = documentObject.querySelector("#history-list");
+  const statuses = trackStatuses(app);
+
+  await initWithSync(harness);
+  const rendered = list.children.slice();
+  assert.deepEqual(historyWrites, []);
+  assert.deepEqual(list.children, rendered);
+
+  const outcomes = [
+    (call) => call.answer(200, { version: 1, entries: [local[1]] }),
+    (call) => call.answer(403, { error: "no-history", message: "this token may not use history" }),
+    (call) => call.answer(429, { error: "rate-limited", message: "too many requests for this token" }),
+    (call) => call.answer(502, { error: "upstream", message: "unexpected failure" }),
+    (call) => call.answer(200, { version: 1 }),
+    (call) => call.fail()
+  ];
+
+  for (const settle of outcomes) {
+    await windowObject.dispatchEvent({ type: "focus" });
+    const running = app.state.syncRun;
+    settle(resolver.calls.at(-1));
+    assert.equal(await running, false);
+    assert.equal(app.state.syncRun, null);
+  }
+
+  assert.equal(resolver.calls.length, outcomes.length);
+  assert.deepEqual(app.state.historyEntries, local);
+  assert.deepEqual(historyWrites, []);
+  assert.equal(list.children.length, 2);
+  assert.deepEqual(list.children, rendered, "no re-render");
+  assert.deepEqual(statuses, []);
+  assert.deepEqual(errors, []);
+});
+
+test("app runs a full sync on focus, on becoming visible, and on coming back online, one at a time", async () => {
+  const now = Date.now();
+  const harness = createSyncHarness({
+    historyEntries: [{ url: "https://example.com/a", timestamp: now - 60_000 }]
+  });
+  const { app, documentObject, windowObject, resolver, errors } = harness;
+
+  await initWithSync(harness);
+
+  await windowObject.dispatchEvent({ type: "focus" });
+  assert.equal(resolver.calls.length, 1);
+  const running = app.state.syncRun;
+  assert.ok(running);
+
+  // The events that come together when the app returns to the front ask
+  // again while the first is in flight. Nothing changed on the device
+  // meanwhile, so they are the one request.
+  documentObject.visibilityState = "visible";
+  await documentObject.dispatchEvent({ type: "visibilitychange" });
+  await windowObject.dispatchEvent({ type: "online" });
+  assert.equal(resolver.calls.length, 1);
+  assert.equal(app.state.syncRun, running);
+  assert.equal(app.state.syncAgain, true);
+  resolver.calls[0].answer(200, { version: 1, entries: sentEntries(resolver.calls[0]) });
+  await running;
+  assert.equal(resolver.calls.length, 1);
+  assert.equal(app.state.syncRun, null);
+  assert.equal(app.state.syncAgain, false);
+
+  // The same again, with a link saved while the request is in flight: one
+  // more runs after it, not two, and the link is in it.
+  resolver.calls.length = 0;
+  await windowObject.dispatchEvent({ type: "focus" });
+  await documentObject.dispatchEvent({ type: "visibilitychange" });
+  await windowObject.dispatchEvent({ type: "online" });
+  assert.equal(resolver.calls.length, 1);
+  assert.equal(app.state.syncAgain, true);
+  const second = app.state.syncRun;
+
+  const added = { url: "https://example.com/added", timestamp: now };
+  app.state.historyEntries = [added, ...app.state.historyEntries];
+  resolver.calls[0].answer(200, { version: 1, entries: sentEntries(resolver.calls[0]) });
+  await flush();
+  assert.equal(resolver.calls.length, 2);
+  assert.deepEqual(sentEntries(resolver.calls[1]).map((entry) => entry.url), [added.url, "https://example.com/a"]);
+  resolver.calls[1].answer(200, { version: 1, entries: sentEntries(resolver.calls[1]) });
+  await second;
+  assert.equal(app.state.syncRun, null);
+  assert.equal(app.state.syncAgain, false);
+  assert.equal(resolver.calls.length, 2);
+
+  // Each event on its own starts one, and going hidden starts none.
+  for (const trigger of [
+    () => windowObject.dispatchEvent({ type: "focus" }),
+    () => documentObject.dispatchEvent({ type: "visibilitychange" }),
+    () => windowObject.dispatchEvent({ type: "online" })
+  ]) {
+    const before = resolver.calls.length;
+    await trigger();
+    assert.equal(resolver.calls.length, before + 1);
+    resolver.calls.at(-1).answer(200, { version: 1, entries: sentEntries(resolver.calls.at(-1)) });
+    await app.state.syncRun;
+  }
+
+  documentObject.visibilityState = "hidden";
+  const before = resolver.calls.length;
+  await documentObject.dispatchEvent({ type: "visibilitychange" });
+  assert.equal(resolver.calls.length, before);
+  assert.ok(resolver.calls.every(isHistoryCall));
+  assert.deepEqual(errors, []);
+});
+
+test("app pushes the one entry a clean saved with keepalive, without the clean waiting, and again when its title arrives", async () => {
+  const now = Date.now();
+  const older = { url: "https://example.com/older", timestamp: now - 60_000 };
+  const harness = createSyncHarness({ historyEntries: [older] });
+  const { app, documentObject, resolver, clipboardWrites, historyWrites, clock, errors } = harness;
+  const list = documentObject.querySelector("#history-list");
+
+  await initWithSync(harness);
+  const statuses = trackStatuses(app);
+
+  await pasteOnPage(documentObject, "https://www.example.com/article?utm_source=x");
+
+  // The clean is over before any answer: clipboard, status, history, render.
+  assert.deepEqual(clipboardWrites, ["https://www.example.com/article"]);
+  assert.deepEqual(statuses, ["All clear!"]);
+  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item is-new"]);
+  assert.equal(historyWrites.length, 1);
+
+  assert.equal(resolver.calls.length, 2);
+  const [resolve, push] = resolver.calls;
+  assert.equal(resolve.target, "https://www.example.com/article");
+  assert.equal(isHistoryCall(push), true);
+  assert.equal(push.init.method, "POST");
+  assert.equal(push.init.keepalive, true);
+  const saved = app.state.historyEntries[0];
+  assert.deepEqual(sentEntries(push), [{ url: "https://www.example.com/article", timestamp: saved.timestamp }]);
+  assert.ok(push.init.body.length < 64 * 1024);
+
+  // The answer brings a link from another device; it is merged in place.
+  const remote = { url: "https://example.com/remote", timestamp: now - 30_000, meta: { title: "From the phone" } };
+  push.answer(200, { version: 1, entries: [saved, remote, older] });
+  await flush();
+  assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), [saved.url, remote.url, older.url]);
+  // Mobile order, oldest first; nothing is marked new on a merge.
+  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item", "history-item"]);
+  assert.deepEqual(list.children.map((item) => item.classes.has("has-title")), [false, true, false]);
+  assert.equal(historyWrites.length, 2);
+
+  // The title arrives late: it attaches, and the entry is pushed once more,
+  // with the same timestamp, so the resolver takes the title it lacked.
+  resolve.answer(200, {
+    version: 1,
+    url: "https://www.example.com/article",
+    expanded: false,
+    meta: { title: "An article about links" }
+  });
+  await flush();
+  assert.equal(resolver.calls.length, 3);
+  const titled = resolver.calls[2];
+  assert.equal(titled.init.keepalive, true);
+  assert.deepEqual(sentEntries(titled), [
+    { url: saved.url, timestamp: saved.timestamp, meta: { title: "An article about links" } }
+  ]);
+  titled.answer(200, { version: 1, entries: [app.state.historyEntries[0], remote, older] });
+  await flush();
+
+  assert.equal(historyWrites.length, 3, "the title was written once and the last answer changed nothing");
+  assert.deepEqual(statuses, ["All clear!"]);
+  assert.deepEqual(clipboardWrites, ["https://www.example.com/article"]);
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+  assert.deepEqual(errors, []);
+});
+
+test("app keeps the title when the answer to the first push arrives after it", async () => {
+  const harness = createSyncHarness();
+  const { app, documentObject, resolver, clock, errors } = harness;
+
+  await initWithSync(harness);
+  await pasteOnPage(documentObject, "https://www.example.com/article");
+  const [resolve, push] = resolver.calls;
+  const untitled = sentEntries(push)[0];
+
+  resolve.answer(200, { version: 1, url: untitled.url, expanded: false, meta: { title: "Late" } });
+  await flush();
+  push.answer(200, { version: 1, entries: [untitled] });
+  await flush();
+
+  assert.deepEqual(app.state.historyEntries, [{ ...untitled, meta: { title: "Late" } }]);
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+  assert.deepEqual(errors, []);
+});
+
+test("app keeps a link with a fragment or credentials off the resolver's history and plain text out of it", async () => {
+  const harness = createSyncHarness({ features: ["meta", "history"] });
+  const { app, documentObject, resolver, clock, errors } = harness;
+
+  await initWithSync(harness);
+  await pasteOnPage(documentObject, "https://example.com/docs?utm_source=x#install");
+  await pasteOnPage(documentObject, "https://user:pass@example.com/private");
+  await pasteOnPage(documentObject, "JUST SOME TEXT");
+
+  assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), [
+    "https://user:pass@example.com/private",
+    "https://example.com/docs#install"
+  ]);
+  assert.deepEqual(historyCalls(resolver), []);
+  assert.equal(app.syncing.push("https://example.com/docs#install"), null);
+  assert.equal(app.syncing.push("https://example.com/not-saved"), null);
+
+  await harness.windowObject.dispatchEvent({ type: "focus" });
+  assert.deepEqual(sentEntries(historyCalls(resolver)[0]), []);
+  historyCalls(resolver)[0].answer(200, { version: 1, entries: [] });
+  await app.state.syncRun;
+  assert.equal(app.state.historyEntries.length, 2);
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+  assert.deepEqual(errors, []);
+});
+
+test("app treats a sync answer as untrusted, prunes what expired, and keeps the newest 100", async () => {
+  const now = Date.now();
+  const local = Array.from({ length: 100 }, (_, index) => ({
+    url: `https://example.com/local/${index}`,
+    timestamp: now - (index + 1) * 60_000
+  }));
+  const harness = createSyncHarness({ historyEntries: local });
+  const { app, errors } = harness;
+
+  await initWithSync(harness, [
+    { url: "https://example.com/remote", timestamp: now - 30_000, meta: { title: "  Remote\ntitle ", siteName: 42, extra: "x" }, device: "phone" },
+    { url: "javascript:alert(1)", timestamp: now },
+    { url: "ftp://example.com/file", timestamp: now },
+    { url: "https://example.com/expired", timestamp: now - app.config.historyTtlMs - 1000 },
+    { url: "https://example.com/no-timestamp" },
+    "https://example.com/string",
+    null
+  ]);
+
+  assert.equal(app.state.historyEntries.length, 100);
+  assert.deepEqual(app.state.historyEntries[0], {
+    url: "https://example.com/remote",
+    timestamp: now - 30_000,
+    meta: { title: "Remote title" }
+  });
+  assert.deepEqual(app.state.historyEntries.slice(1), local.slice(0, 99));
+  assert.deepEqual(errors, []);
+});
+
+test("app does not sync without the history feature, offline, or without a resolver", async () => {
+  const entry = { url: "https://example.com/a", timestamp: Date.now() - 60_000 };
+
+  // A shared address: its manifest never lists the feature.
+  const shared = createSyncHarness({ features: ["redirects", "meta"], historyEntries: [entry] });
+  await shared.app.init();
+  answerManifest(shared.resolver.calls[0], ["redirects", "meta"]);
+  await shared.app.state.manifestRefresh;
+  assert.equal(await shared.app.state.startSync, false);
+  await shared.windowObject.dispatchEvent({ type: "focus" });
+  await shared.windowObject.dispatchEvent({ type: "online" });
+  await pasteOnPage(shared.documentObject, "https://www.example.com/article");
+  assert.deepEqual(historyCalls(shared.resolver), []);
+  assert.equal(shared.app.syncing.push("https://www.example.com/article"), null);
+
+  // The stored manifest had the feature and the refreshed one lost it.
+  const lost = createSyncHarness({ historyEntries: [entry] });
+  await lost.app.init();
+  answerManifest(lost.resolver.calls[0], ["redirects", "meta"]);
+  assert.equal(await lost.app.state.startSync, false);
+  assert.deepEqual(historyCalls(lost.resolver), []);
+
+  // The stored manifest lacked it and the refreshed one has it.
+  const gained = createSyncHarness({ features: ["meta"], historyEntries: [entry] });
+  await gained.app.init();
+  answerManifest(gained.resolver.calls[0]);
+  await gained.app.state.manifestRefresh;
+  await flush();
+  assert.equal(historyCalls(gained.resolver).length, 1);
+  historyCalls(gained.resolver)[0].answer(200, { version: 1, entries: [entry] });
+  assert.equal(await gained.app.state.startSync, false);
+
+  const offline = createSyncHarness({ historyEntries: [entry], navigatorOverrides: { onLine: false } });
+  await offline.app.init();
+  assert.equal(await offline.app.state.startSync, false);
+  await offline.windowObject.dispatchEvent({ type: "focus" });
+  await pasteOnPage(offline.documentObject, "https://www.example.com/article");
+  assert.deepEqual(offline.resolver.calls, []);
+
+  const unset = createHarness({ historyEntries: [entry] });
+  await unset.app.init();
+  assert.equal(await unset.app.state.startSync, false);
+  await unset.windowObject.dispatchEvent({ type: "focus" });
+  assert.deepEqual(unset.fetchCalls, []);
+
+  for (const harness of [shared, lost, gained, offline, unset]) {
+    await harness.clock.advance(2000);
+    assert.deepEqual(harness.errors, []);
+  }
+});
+
+test("app aborts the full sync on page hide and leaves the keepalive push alone", async () => {
+  const harness = createSyncHarness({
+    historyEntries: [{ url: "https://example.com/a", timestamp: Date.now() - 60_000 }]
+  });
+  const { app, documentObject, windowObject, resolver, historyWrites, clock, errors } = harness;
+
+  await initWithSync(harness);
+  await pasteOnPage(documentObject, "https://www.example.com/article");
+  const push = historyCalls(resolver)[0];
+  const writes = historyWrites.length;
+
+  await windowObject.dispatchEvent({ type: "focus" });
+  await windowObject.dispatchEvent({ type: "online" });
+  const full = historyCalls(resolver)[1];
+  const running = app.state.syncRun;
+  assert.equal(full.init.keepalive, false);
+  assert.equal(app.state.syncAgain, true);
+
+  await windowObject.dispatchEvent({ type: "pagehide" });
+  assert.equal(full.init.signal.aborted, true);
+  assert.equal(push.init.signal.aborted, false);
+  assert.equal(await running, false);
+  assert.equal(app.state.syncRun, null);
+  assert.equal(app.state.syncAgain, false);
+  assert.equal(historyCalls(resolver).length, 2, "the queued run does not start after the page is hidden");
+  assert.equal(historyWrites.length, writes);
+
+  // Back from the page cache, the next sync runs as usual.
+  await windowObject.dispatchEvent({ type: "focus" });
+  assert.equal(historyCalls(resolver).length, 3);
+  historyCalls(resolver)[2].answer(200, { version: 1, entries: [] });
+  await app.state.syncRun;
+  await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
+  assert.deepEqual(errors, []);
+});

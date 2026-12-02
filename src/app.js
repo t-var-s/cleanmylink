@@ -3,6 +3,7 @@ import { createStorageAdapter } from "./storage.js";
 import { composeEnabledTransforms, getDefaultResolverSettings } from "./settings-storage.js";
 import { diffSegments } from "./diff.js";
 import { createResolver, normalizeMeta } from "./resolver.js";
+import { entriesEqual, isSyncable, mergeEntries } from "./sync.js";
 
 export function createApp({
   documentObject = globalThis.document,
@@ -38,6 +39,7 @@ export function createApp({
       // offline result goes to the clipboard; the request itself runs on.
       resolveDecisionMs: 3000,
       resolveTimeoutMs: 10000,
+      syncTimeoutMs: 10000,
       reducedMotionQuery: "(prefers-reduced-motion: reduce)",
       // The first-run message; once history holds a link the default is the
       // app's name alone.
@@ -97,7 +99,13 @@ export function createApp({
       resolverSettings: getDefaultResolverSettings(),
       manifestRefresh: null,
       // Resolve requests in flight, keyed by the offline-cleaned URL.
-      pendingResolves: new Map()
+      pendingResolves: new Map(),
+      // The full history sync in flight, whether another was asked for
+      // meanwhile, and the controller that aborts its request.
+      syncRun: null,
+      syncAgain: false,
+      syncController: null,
+      startSync: null
     },
 
     transforms: sharedTransforms,
@@ -255,9 +263,143 @@ export function createApp({
         const attached = await app.history.attachMeta(url, answer.meta);
         if (attached) {
           app.ui.renderHistory();
+          app.syncing.push(url);
         }
 
         return attached;
+      }
+    },
+
+    // Keeps the history in step with the one the resolver saves for a
+    // personal address, so a link cleaned on one device shows on the others.
+    // Nothing here is in the path of a clean: the clipboard, the status, and
+    // the transformation display never wait for a sync, and a failed sync
+    // shows nothing.
+    syncing: {
+      // Off unless the stored manifest lists the feature, which a shared
+      // address never does, and while the device is offline.
+      isEnabled() {
+        return app.resolver.hasHistory() && navigatorObject.onLine !== false;
+      },
+
+      // A full sync sends every local entry that may leave the device and
+      // merges the answer. One runs at a time. A request during one runs
+      // once more after it only when the local list changed meanwhile, so
+      // that change is sent; the events that arrive together when the app
+      // returns to the front, focus and visibility, make one request.
+      full() {
+        if (!app.syncing.isEnabled()) {
+          return Promise.resolve(false);
+        }
+
+        if (app.state.syncRun) {
+          app.state.syncAgain = true;
+          return app.state.syncRun;
+        }
+
+        const run = app.syncing
+          .runFull()
+          .catch((error) => {
+            consoleObject.error("History sync failed", error);
+            return false;
+          })
+          .finally(() => {
+            app.state.syncRun = null;
+          });
+
+        app.state.syncRun = run;
+        return run;
+      },
+
+      async runFull() {
+        let changed = false;
+        let again = false;
+
+        do {
+          app.state.syncAgain = false;
+
+          const controller = new AbortController();
+          app.state.syncController = controller;
+
+          const sent = app.state.historyEntries.filter(isSyncable);
+          const answer = await app.resolver.syncHistory(
+            sent,
+            { signal: controller.signal, timeoutMs: app.config.syncTimeoutMs }
+          );
+
+          if (app.state.syncController === controller) {
+            app.state.syncController = null;
+          }
+
+          // Read before the answer is merged: what differs from what was
+          // sent can only have changed on this device while the request ran.
+          const stale = !entriesEqual(sent, app.state.historyEntries.filter(isSyncable));
+
+          if (answer && !controller.signal.aborted) {
+            changed = (await app.syncing.apply(answer)) || changed;
+          }
+
+          again = app.state.syncAgain && stale && app.syncing.isEnabled();
+        } while (again);
+
+        app.state.syncAgain = false;
+        return changed;
+      },
+
+      // A quick push sends the one entry that changed, right after it was
+      // saved or gained a title, with keepalive so it can outlive the page:
+      // a link is often cleaned and the app left at once. It is one entry
+      // because a keepalive body is limited to 64 KB. Returns null when
+      // there is nothing to send.
+      push(url) {
+        if (!app.syncing.isEnabled()) {
+          return null;
+        }
+
+        const entry = app.state.historyEntries.find((candidate) => candidate.url === url);
+        if (!entry || !isSyncable(entry)) {
+          return null;
+        }
+
+        return app.resolver
+          .syncHistory([entry], { keepalive: true, timeoutMs: app.config.syncTimeoutMs })
+          .then((answer) => (answer ? app.syncing.apply(answer) : false))
+          .catch((error) => {
+            consoleObject.error("History sync failed", error);
+            return false;
+          });
+      },
+
+      // Merges an answer into the local list. Merged and not replaced, so an
+      // entry the resolver refused, or one that never left the device, stays.
+      // The answer is untrusted like stored history and goes through the same
+      // checks. Renders only when the list changed, with no new entry marked,
+      // which animates nothing.
+      async apply(incoming) {
+        const current = app.state.historyEntries;
+        const merged = mergeEntries(current, incoming, Date.now(), {
+          ttlMs: app.config.historyTtlMs,
+          limit: app.config.historyLimit
+        })
+          .filter((entry) => app.history.isValidEntry(entry))
+          .map((entry) => app.history.normalizeEntry(entry));
+
+        if (entriesEqual(current, merged)) {
+          return false;
+        }
+
+        app.state.historyEntries = merged;
+        app.ui.renderHistory();
+        await app.history.persist();
+        return true;
+      },
+
+      // Ends the full sync in flight. A quick push is left alone: it is
+      // sent with keepalive exactly so that it survives the page.
+      abort() {
+        app.state.syncAgain = false;
+        app.state.syncController?.abort();
+        app.state.syncController = null;
       }
     },
 
@@ -1114,6 +1256,8 @@ export function createApp({
           await app.history.save(cleaning.output, meta);
           app.ui.renderHistory({ newUrl: cleaning.output });
 
+          app.syncing.push(cleaning.output);
+
           if (request && !request.settled) {
             app.resolving.attachLate(cleaning.output, request);
           }
@@ -1438,6 +1582,7 @@ export function createApp({
 
         windowObject.addEventListener("focus", () => {
           app.pwa.checkForUpdate();
+          app.syncing.full();
         });
 
         windowObject.addEventListener("online", () => {
@@ -1446,6 +1591,7 @@ export function createApp({
           }
 
           app.pwa.checkForUpdate();
+          app.syncing.full();
         });
 
         windowObject.addEventListener("offline", () => {
@@ -1457,11 +1603,13 @@ export function createApp({
         documentObject.addEventListener("visibilitychange", () => {
           if (documentObject.visibilityState === "visible") {
             app.pwa.checkForUpdate();
+            app.syncing.full();
           }
         });
 
         windowObject.addEventListener("pagehide", () => {
           app.resolving.abortAll();
+          app.syncing.abort();
         });
 
         if ("serviceWorker" in navigatorObject) {
@@ -1498,6 +1646,9 @@ export function createApp({
 
       await app.resolving.loadSettings();
       app.state.manifestRefresh = app.resolving.refreshManifest();
+      // The first sync waits for the refresh, so a resolver that gained or
+      // lost the history feature since the last visit is asked accordingly.
+      app.state.startSync = app.state.manifestRefresh.then(() => app.syncing.full());
 
       app.dev.installHelpers();
       app.events.bind();
