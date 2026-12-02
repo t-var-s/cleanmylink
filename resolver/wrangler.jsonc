@@ -14,6 +14,14 @@
     "logs": { "invocation_logs": false }
   },
   "dev": { "port": 8788 },
+  // How many links one token can make the Worker fetch a minute, against a
+  // leaked token used as a proxy or a client stuck in a loop. Cloudflare
+  // enforces it approximately and counts per location. The period can only be
+  // 10 or 60 seconds. Bindings with the same namespace_id on one account share
+  // their counters, hence an unusual number.
+  "ratelimits": [
+    { "name": "RESOLVER_LIMITER", "namespace_id": "7301", "simple": { "limit": 60, "period": 60 } }
+  ],
   "vars": {
     "RESOLVER_HOSTS": "t.co,bit.ly,vm.tiktok.com,vt.tiktok.com,xhslink.com,xhslink.cn,xhsurl.com,xhsurl.cn",
     "RESOLVER_ORIGINS": "https://cleanmylink.viewfromtheweb.com,http://localhost:5173,http://localhost:4173"
