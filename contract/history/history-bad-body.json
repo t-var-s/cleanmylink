@@ -1,0 +1,30 @@
+{
+  "name": "history-bad-body",
+  "note": "A body that is not JSON. A string body in a fixture is sent as it is; every other body is sent as JSON.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [
+    {
+      "url": "https://www.example.com/article?id=42",
+      "timestamp": 1796169700000,
+      "meta": {
+        "title": "An article about links",
+        "description": "How short links hide where they go.",
+        "siteName": "Example",
+        "canonical": "https://www.example.com/article"
+      }
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "history": true,
+    "body": "url=https%3A%2F%2Fexample.com%2F"
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "bad-body",
+      "message": "body is not JSON"
+    }
+  }
+}

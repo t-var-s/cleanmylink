@@ -1,0 +1,33 @@
+{
+  "name": "history-manifest",
+  "note": "The manifest for the personal token on a resolver with a store lists the history feature. The shared token's manifest, and that of a resolver without a store, is the one in ../manifest.json.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [],
+  "request": {
+    "method": "GET",
+    "history": false
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "service": "cleanmylink-resolver",
+      "version": 1,
+      "features": [
+        "redirects",
+        "meta",
+        "history"
+      ],
+      "hosts": [
+        "t.co",
+        "bit.ly",
+        "vm.tiktok.com",
+        "vt.tiktok.com",
+        "xhslink.com",
+        "xhslink.cn",
+        "xhsurl.com",
+        "xhsurl.cn"
+      ]
+    }
+  }
+}

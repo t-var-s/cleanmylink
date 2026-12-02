@@ -1,0 +1,70 @@
+{
+  "name": "history-bad-entry",
+  "note": "An entry that cannot be used is dropped and the others are merged: a url that is not http or https, one that is not absolute, an entry without a timestamp, and one that is not an object. A bad meta field costs only that field, and the title is cleaned as a resolve answer's is. Unknown fields are not kept.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [],
+  "request": {
+    "method": "POST",
+    "history": true,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://example.com/good",
+          "timestamp": 1796169820000
+        },
+        {
+          "url": "ftp://example.com/file",
+          "timestamp": 1796169940000
+        },
+        {
+          "url": "/relative/path",
+          "timestamp": 1796169940000
+        },
+        {
+          "url": "javascript:alert(1)",
+          "timestamp": 1796169940000
+        },
+        {
+          "url": "https://example.com/no-timestamp"
+        },
+        {
+          "url": "https://example.com/text-timestamp",
+          "timestamp": "1796170000000"
+        },
+        "https://example.com/not-an-object",
+        {
+          "url": "https://example.com/bad-meta",
+          "timestamp": 1796169760000,
+          "meta": {
+            "title": "  A title\nwith   a line break ",
+            "siteName": 42,
+            "canonical": "not a url",
+            "extra": "ignored"
+          },
+          "device": "phone"
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://example.com/good",
+          "timestamp": 1796169820000
+        },
+        {
+          "url": "https://example.com/bad-meta",
+          "timestamp": 1796169760000,
+          "meta": {
+            "title": "A title with a line break"
+          }
+        }
+      ]
+    }
+  }
+}

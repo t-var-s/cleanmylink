@@ -1,0 +1,29 @@
+{
+  "name": "history-get",
+  "note": "History takes POST. A GET with the history parameter is refused, not answered with the manifest or the saved list.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [
+    {
+      "url": "https://www.example.com/article?id=42",
+      "timestamp": 1796169700000,
+      "meta": {
+        "title": "An article about links",
+        "description": "How short links hide where they go.",
+        "siteName": "Example",
+        "canonical": "https://www.example.com/article"
+      }
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "history": true
+  },
+  "response": {
+    "status": 405,
+    "body": {
+      "error": "method",
+      "message": "history takes POST"
+    }
+  }
+}

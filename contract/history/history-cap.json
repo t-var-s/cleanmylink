@@ -1,0 +1,835 @@
+{
+  "name": "history-cap",
+  "note": "The list holds 100. With 100 saved and one new link, the oldest saved entry leaves.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [
+    {
+      "url": "https://example.com/link/001",
+      "timestamp": 1796169940000
+    },
+    {
+      "url": "https://example.com/link/002",
+      "timestamp": 1796169880000
+    },
+    {
+      "url": "https://example.com/link/003",
+      "timestamp": 1796169820000
+    },
+    {
+      "url": "https://example.com/link/004",
+      "timestamp": 1796169760000
+    },
+    {
+      "url": "https://example.com/link/005",
+      "timestamp": 1796169700000
+    },
+    {
+      "url": "https://example.com/link/006",
+      "timestamp": 1796169640000
+    },
+    {
+      "url": "https://example.com/link/007",
+      "timestamp": 1796169580000
+    },
+    {
+      "url": "https://example.com/link/008",
+      "timestamp": 1796169520000
+    },
+    {
+      "url": "https://example.com/link/009",
+      "timestamp": 1796169460000
+    },
+    {
+      "url": "https://example.com/link/010",
+      "timestamp": 1796169400000
+    },
+    {
+      "url": "https://example.com/link/011",
+      "timestamp": 1796169340000
+    },
+    {
+      "url": "https://example.com/link/012",
+      "timestamp": 1796169280000
+    },
+    {
+      "url": "https://example.com/link/013",
+      "timestamp": 1796169220000
+    },
+    {
+      "url": "https://example.com/link/014",
+      "timestamp": 1796169160000
+    },
+    {
+      "url": "https://example.com/link/015",
+      "timestamp": 1796169100000
+    },
+    {
+      "url": "https://example.com/link/016",
+      "timestamp": 1796169040000
+    },
+    {
+      "url": "https://example.com/link/017",
+      "timestamp": 1796168980000
+    },
+    {
+      "url": "https://example.com/link/018",
+      "timestamp": 1796168920000
+    },
+    {
+      "url": "https://example.com/link/019",
+      "timestamp": 1796168860000
+    },
+    {
+      "url": "https://example.com/link/020",
+      "timestamp": 1796168800000
+    },
+    {
+      "url": "https://example.com/link/021",
+      "timestamp": 1796168740000
+    },
+    {
+      "url": "https://example.com/link/022",
+      "timestamp": 1796168680000
+    },
+    {
+      "url": "https://example.com/link/023",
+      "timestamp": 1796168620000
+    },
+    {
+      "url": "https://example.com/link/024",
+      "timestamp": 1796168560000
+    },
+    {
+      "url": "https://example.com/link/025",
+      "timestamp": 1796168500000
+    },
+    {
+      "url": "https://example.com/link/026",
+      "timestamp": 1796168440000
+    },
+    {
+      "url": "https://example.com/link/027",
+      "timestamp": 1796168380000
+    },
+    {
+      "url": "https://example.com/link/028",
+      "timestamp": 1796168320000
+    },
+    {
+      "url": "https://example.com/link/029",
+      "timestamp": 1796168260000
+    },
+    {
+      "url": "https://example.com/link/030",
+      "timestamp": 1796168200000
+    },
+    {
+      "url": "https://example.com/link/031",
+      "timestamp": 1796168140000
+    },
+    {
+      "url": "https://example.com/link/032",
+      "timestamp": 1796168080000
+    },
+    {
+      "url": "https://example.com/link/033",
+      "timestamp": 1796168020000
+    },
+    {
+      "url": "https://example.com/link/034",
+      "timestamp": 1796167960000
+    },
+    {
+      "url": "https://example.com/link/035",
+      "timestamp": 1796167900000
+    },
+    {
+      "url": "https://example.com/link/036",
+      "timestamp": 1796167840000
+    },
+    {
+      "url": "https://example.com/link/037",
+      "timestamp": 1796167780000
+    },
+    {
+      "url": "https://example.com/link/038",
+      "timestamp": 1796167720000
+    },
+    {
+      "url": "https://example.com/link/039",
+      "timestamp": 1796167660000
+    },
+    {
+      "url": "https://example.com/link/040",
+      "timestamp": 1796167600000
+    },
+    {
+      "url": "https://example.com/link/041",
+      "timestamp": 1796167540000
+    },
+    {
+      "url": "https://example.com/link/042",
+      "timestamp": 1796167480000
+    },
+    {
+      "url": "https://example.com/link/043",
+      "timestamp": 1796167420000
+    },
+    {
+      "url": "https://example.com/link/044",
+      "timestamp": 1796167360000
+    },
+    {
+      "url": "https://example.com/link/045",
+      "timestamp": 1796167300000
+    },
+    {
+      "url": "https://example.com/link/046",
+      "timestamp": 1796167240000
+    },
+    {
+      "url": "https://example.com/link/047",
+      "timestamp": 1796167180000
+    },
+    {
+      "url": "https://example.com/link/048",
+      "timestamp": 1796167120000
+    },
+    {
+      "url": "https://example.com/link/049",
+      "timestamp": 1796167060000
+    },
+    {
+      "url": "https://example.com/link/050",
+      "timestamp": 1796167000000
+    },
+    {
+      "url": "https://example.com/link/051",
+      "timestamp": 1796166940000
+    },
+    {
+      "url": "https://example.com/link/052",
+      "timestamp": 1796166880000
+    },
+    {
+      "url": "https://example.com/link/053",
+      "timestamp": 1796166820000
+    },
+    {
+      "url": "https://example.com/link/054",
+      "timestamp": 1796166760000
+    },
+    {
+      "url": "https://example.com/link/055",
+      "timestamp": 1796166700000
+    },
+    {
+      "url": "https://example.com/link/056",
+      "timestamp": 1796166640000
+    },
+    {
+      "url": "https://example.com/link/057",
+      "timestamp": 1796166580000
+    },
+    {
+      "url": "https://example.com/link/058",
+      "timestamp": 1796166520000
+    },
+    {
+      "url": "https://example.com/link/059",
+      "timestamp": 1796166460000
+    },
+    {
+      "url": "https://example.com/link/060",
+      "timestamp": 1796166400000
+    },
+    {
+      "url": "https://example.com/link/061",
+      "timestamp": 1796166340000
+    },
+    {
+      "url": "https://example.com/link/062",
+      "timestamp": 1796166280000
+    },
+    {
+      "url": "https://example.com/link/063",
+      "timestamp": 1796166220000
+    },
+    {
+      "url": "https://example.com/link/064",
+      "timestamp": 1796166160000
+    },
+    {
+      "url": "https://example.com/link/065",
+      "timestamp": 1796166100000
+    },
+    {
+      "url": "https://example.com/link/066",
+      "timestamp": 1796166040000
+    },
+    {
+      "url": "https://example.com/link/067",
+      "timestamp": 1796165980000
+    },
+    {
+      "url": "https://example.com/link/068",
+      "timestamp": 1796165920000
+    },
+    {
+      "url": "https://example.com/link/069",
+      "timestamp": 1796165860000
+    },
+    {
+      "url": "https://example.com/link/070",
+      "timestamp": 1796165800000
+    },
+    {
+      "url": "https://example.com/link/071",
+      "timestamp": 1796165740000
+    },
+    {
+      "url": "https://example.com/link/072",
+      "timestamp": 1796165680000
+    },
+    {
+      "url": "https://example.com/link/073",
+      "timestamp": 1796165620000
+    },
+    {
+      "url": "https://example.com/link/074",
+      "timestamp": 1796165560000
+    },
+    {
+      "url": "https://example.com/link/075",
+      "timestamp": 1796165500000
+    },
+    {
+      "url": "https://example.com/link/076",
+      "timestamp": 1796165440000
+    },
+    {
+      "url": "https://example.com/link/077",
+      "timestamp": 1796165380000
+    },
+    {
+      "url": "https://example.com/link/078",
+      "timestamp": 1796165320000
+    },
+    {
+      "url": "https://example.com/link/079",
+      "timestamp": 1796165260000
+    },
+    {
+      "url": "https://example.com/link/080",
+      "timestamp": 1796165200000
+    },
+    {
+      "url": "https://example.com/link/081",
+      "timestamp": 1796165140000
+    },
+    {
+      "url": "https://example.com/link/082",
+      "timestamp": 1796165080000
+    },
+    {
+      "url": "https://example.com/link/083",
+      "timestamp": 1796165020000
+    },
+    {
+      "url": "https://example.com/link/084",
+      "timestamp": 1796164960000
+    },
+    {
+      "url": "https://example.com/link/085",
+      "timestamp": 1796164900000
+    },
+    {
+      "url": "https://example.com/link/086",
+      "timestamp": 1796164840000
+    },
+    {
+      "url": "https://example.com/link/087",
+      "timestamp": 1796164780000
+    },
+    {
+      "url": "https://example.com/link/088",
+      "timestamp": 1796164720000
+    },
+    {
+      "url": "https://example.com/link/089",
+      "timestamp": 1796164660000
+    },
+    {
+      "url": "https://example.com/link/090",
+      "timestamp": 1796164600000
+    },
+    {
+      "url": "https://example.com/link/091",
+      "timestamp": 1796164540000
+    },
+    {
+      "url": "https://example.com/link/092",
+      "timestamp": 1796164480000
+    },
+    {
+      "url": "https://example.com/link/093",
+      "timestamp": 1796164420000
+    },
+    {
+      "url": "https://example.com/link/094",
+      "timestamp": 1796164360000
+    },
+    {
+      "url": "https://example.com/link/095",
+      "timestamp": 1796164300000
+    },
+    {
+      "url": "https://example.com/link/096",
+      "timestamp": 1796164240000
+    },
+    {
+      "url": "https://example.com/link/097",
+      "timestamp": 1796164180000
+    },
+    {
+      "url": "https://example.com/link/098",
+      "timestamp": 1796164120000
+    },
+    {
+      "url": "https://example.com/link/099",
+      "timestamp": 1796164060000
+    },
+    {
+      "url": "https://example.com/link/100",
+      "timestamp": 1796164000000
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "history": true,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://example.com/link/new",
+          "timestamp": 1796169970000,
+          "meta": {
+            "title": "The newest link"
+          }
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://example.com/link/new",
+          "timestamp": 1796169970000,
+          "meta": {
+            "title": "The newest link"
+          }
+        },
+        {
+          "url": "https://example.com/link/001",
+          "timestamp": 1796169940000
+        },
+        {
+          "url": "https://example.com/link/002",
+          "timestamp": 1796169880000
+        },
+        {
+          "url": "https://example.com/link/003",
+          "timestamp": 1796169820000
+        },
+        {
+          "url": "https://example.com/link/004",
+          "timestamp": 1796169760000
+        },
+        {
+          "url": "https://example.com/link/005",
+          "timestamp": 1796169700000
+        },
+        {
+          "url": "https://example.com/link/006",
+          "timestamp": 1796169640000
+        },
+        {
+          "url": "https://example.com/link/007",
+          "timestamp": 1796169580000
+        },
+        {
+          "url": "https://example.com/link/008",
+          "timestamp": 1796169520000
+        },
+        {
+          "url": "https://example.com/link/009",
+          "timestamp": 1796169460000
+        },
+        {
+          "url": "https://example.com/link/010",
+          "timestamp": 1796169400000
+        },
+        {
+          "url": "https://example.com/link/011",
+          "timestamp": 1796169340000
+        },
+        {
+          "url": "https://example.com/link/012",
+          "timestamp": 1796169280000
+        },
+        {
+          "url": "https://example.com/link/013",
+          "timestamp": 1796169220000
+        },
+        {
+          "url": "https://example.com/link/014",
+          "timestamp": 1796169160000
+        },
+        {
+          "url": "https://example.com/link/015",
+          "timestamp": 1796169100000
+        },
+        {
+          "url": "https://example.com/link/016",
+          "timestamp": 1796169040000
+        },
+        {
+          "url": "https://example.com/link/017",
+          "timestamp": 1796168980000
+        },
+        {
+          "url": "https://example.com/link/018",
+          "timestamp": 1796168920000
+        },
+        {
+          "url": "https://example.com/link/019",
+          "timestamp": 1796168860000
+        },
+        {
+          "url": "https://example.com/link/020",
+          "timestamp": 1796168800000
+        },
+        {
+          "url": "https://example.com/link/021",
+          "timestamp": 1796168740000
+        },
+        {
+          "url": "https://example.com/link/022",
+          "timestamp": 1796168680000
+        },
+        {
+          "url": "https://example.com/link/023",
+          "timestamp": 1796168620000
+        },
+        {
+          "url": "https://example.com/link/024",
+          "timestamp": 1796168560000
+        },
+        {
+          "url": "https://example.com/link/025",
+          "timestamp": 1796168500000
+        },
+        {
+          "url": "https://example.com/link/026",
+          "timestamp": 1796168440000
+        },
+        {
+          "url": "https://example.com/link/027",
+          "timestamp": 1796168380000
+        },
+        {
+          "url": "https://example.com/link/028",
+          "timestamp": 1796168320000
+        },
+        {
+          "url": "https://example.com/link/029",
+          "timestamp": 1796168260000
+        },
+        {
+          "url": "https://example.com/link/030",
+          "timestamp": 1796168200000
+        },
+        {
+          "url": "https://example.com/link/031",
+          "timestamp": 1796168140000
+        },
+        {
+          "url": "https://example.com/link/032",
+          "timestamp": 1796168080000
+        },
+        {
+          "url": "https://example.com/link/033",
+          "timestamp": 1796168020000
+        },
+        {
+          "url": "https://example.com/link/034",
+          "timestamp": 1796167960000
+        },
+        {
+          "url": "https://example.com/link/035",
+          "timestamp": 1796167900000
+        },
+        {
+          "url": "https://example.com/link/036",
+          "timestamp": 1796167840000
+        },
+        {
+          "url": "https://example.com/link/037",
+          "timestamp": 1796167780000
+        },
+        {
+          "url": "https://example.com/link/038",
+          "timestamp": 1796167720000
+        },
+        {
+          "url": "https://example.com/link/039",
+          "timestamp": 1796167660000
+        },
+        {
+          "url": "https://example.com/link/040",
+          "timestamp": 1796167600000
+        },
+        {
+          "url": "https://example.com/link/041",
+          "timestamp": 1796167540000
+        },
+        {
+          "url": "https://example.com/link/042",
+          "timestamp": 1796167480000
+        },
+        {
+          "url": "https://example.com/link/043",
+          "timestamp": 1796167420000
+        },
+        {
+          "url": "https://example.com/link/044",
+          "timestamp": 1796167360000
+        },
+        {
+          "url": "https://example.com/link/045",
+          "timestamp": 1796167300000
+        },
+        {
+          "url": "https://example.com/link/046",
+          "timestamp": 1796167240000
+        },
+        {
+          "url": "https://example.com/link/047",
+          "timestamp": 1796167180000
+        },
+        {
+          "url": "https://example.com/link/048",
+          "timestamp": 1796167120000
+        },
+        {
+          "url": "https://example.com/link/049",
+          "timestamp": 1796167060000
+        },
+        {
+          "url": "https://example.com/link/050",
+          "timestamp": 1796167000000
+        },
+        {
+          "url": "https://example.com/link/051",
+          "timestamp": 1796166940000
+        },
+        {
+          "url": "https://example.com/link/052",
+          "timestamp": 1796166880000
+        },
+        {
+          "url": "https://example.com/link/053",
+          "timestamp": 1796166820000
+        },
+        {
+          "url": "https://example.com/link/054",
+          "timestamp": 1796166760000
+        },
+        {
+          "url": "https://example.com/link/055",
+          "timestamp": 1796166700000
+        },
+        {
+          "url": "https://example.com/link/056",
+          "timestamp": 1796166640000
+        },
+        {
+          "url": "https://example.com/link/057",
+          "timestamp": 1796166580000
+        },
+        {
+          "url": "https://example.com/link/058",
+          "timestamp": 1796166520000
+        },
+        {
+          "url": "https://example.com/link/059",
+          "timestamp": 1796166460000
+        },
+        {
+          "url": "https://example.com/link/060",
+          "timestamp": 1796166400000
+        },
+        {
+          "url": "https://example.com/link/061",
+          "timestamp": 1796166340000
+        },
+        {
+          "url": "https://example.com/link/062",
+          "timestamp": 1796166280000
+        },
+        {
+          "url": "https://example.com/link/063",
+          "timestamp": 1796166220000
+        },
+        {
+          "url": "https://example.com/link/064",
+          "timestamp": 1796166160000
+        },
+        {
+          "url": "https://example.com/link/065",
+          "timestamp": 1796166100000
+        },
+        {
+          "url": "https://example.com/link/066",
+          "timestamp": 1796166040000
+        },
+        {
+          "url": "https://example.com/link/067",
+          "timestamp": 1796165980000
+        },
+        {
+          "url": "https://example.com/link/068",
+          "timestamp": 1796165920000
+        },
+        {
+          "url": "https://example.com/link/069",
+          "timestamp": 1796165860000
+        },
+        {
+          "url": "https://example.com/link/070",
+          "timestamp": 1796165800000
+        },
+        {
+          "url": "https://example.com/link/071",
+          "timestamp": 1796165740000
+        },
+        {
+          "url": "https://example.com/link/072",
+          "timestamp": 1796165680000
+        },
+        {
+          "url": "https://example.com/link/073",
+          "timestamp": 1796165620000
+        },
+        {
+          "url": "https://example.com/link/074",
+          "timestamp": 1796165560000
+        },
+        {
+          "url": "https://example.com/link/075",
+          "timestamp": 1796165500000
+        },
+        {
+          "url": "https://example.com/link/076",
+          "timestamp": 1796165440000
+        },
+        {
+          "url": "https://example.com/link/077",
+          "timestamp": 1796165380000
+        },
+        {
+          "url": "https://example.com/link/078",
+          "timestamp": 1796165320000
+        },
+        {
+          "url": "https://example.com/link/079",
+          "timestamp": 1796165260000
+        },
+        {
+          "url": "https://example.com/link/080",
+          "timestamp": 1796165200000
+        },
+        {
+          "url": "https://example.com/link/081",
+          "timestamp": 1796165140000
+        },
+        {
+          "url": "https://example.com/link/082",
+          "timestamp": 1796165080000
+        },
+        {
+          "url": "https://example.com/link/083",
+          "timestamp": 1796165020000
+        },
+        {
+          "url": "https://example.com/link/084",
+          "timestamp": 1796164960000
+        },
+        {
+          "url": "https://example.com/link/085",
+          "timestamp": 1796164900000
+        },
+        {
+          "url": "https://example.com/link/086",
+          "timestamp": 1796164840000
+        },
+        {
+          "url": "https://example.com/link/087",
+          "timestamp": 1796164780000
+        },
+        {
+          "url": "https://example.com/link/088",
+          "timestamp": 1796164720000
+        },
+        {
+          "url": "https://example.com/link/089",
+          "timestamp": 1796164660000
+        },
+        {
+          "url": "https://example.com/link/090",
+          "timestamp": 1796164600000
+        },
+        {
+          "url": "https://example.com/link/091",
+          "timestamp": 1796164540000
+        },
+        {
+          "url": "https://example.com/link/092",
+          "timestamp": 1796164480000
+        },
+        {
+          "url": "https://example.com/link/093",
+          "timestamp": 1796164420000
+        },
+        {
+          "url": "https://example.com/link/094",
+          "timestamp": 1796164360000
+        },
+        {
+          "url": "https://example.com/link/095",
+          "timestamp": 1796164300000
+        },
+        {
+          "url": "https://example.com/link/096",
+          "timestamp": 1796164240000
+        },
+        {
+          "url": "https://example.com/link/097",
+          "timestamp": 1796164180000
+        },
+        {
+          "url": "https://example.com/link/098",
+          "timestamp": 1796164120000
+        },
+        {
+          "url": "https://example.com/link/099",
+          "timestamp": 1796164060000
+        }
+      ]
+    }
+  }
+}

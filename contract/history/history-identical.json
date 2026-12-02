@@ -1,0 +1,88 @@
+{
+  "name": "history-identical",
+  "note": "A push of what is already saved changes nothing. A store writes no row for it.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [
+    {
+      "url": "https://www.example.com/article?id=42",
+      "timestamp": 1796169700000,
+      "meta": {
+        "title": "An article about links",
+        "description": "How short links hide where they go.",
+        "siteName": "Example",
+        "canonical": "https://www.example.com/article"
+      }
+    },
+    {
+      "url": "https://example.org/docs/install",
+      "timestamp": 1796168200000,
+      "meta": {
+        "title": "Installing"
+      }
+    },
+    {
+      "url": "https://example.net/report?page=2",
+      "timestamp": 1796162800000
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "history": true,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://www.example.com/article?id=42",
+          "timestamp": 1796169700000,
+          "meta": {
+            "title": "An article about links",
+            "description": "How short links hide where they go.",
+            "siteName": "Example",
+            "canonical": "https://www.example.com/article"
+          }
+        },
+        {
+          "url": "https://example.org/docs/install",
+          "timestamp": 1796168200000,
+          "meta": {
+            "title": "Installing"
+          }
+        },
+        {
+          "url": "https://example.net/report?page=2",
+          "timestamp": 1796162800000
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://www.example.com/article?id=42",
+          "timestamp": 1796169700000,
+          "meta": {
+            "title": "An article about links",
+            "description": "How short links hide where they go.",
+            "siteName": "Example",
+            "canonical": "https://www.example.com/article"
+          }
+        },
+        {
+          "url": "https://example.org/docs/install",
+          "timestamp": 1796168200000,
+          "meta": {
+            "title": "Installing"
+          }
+        },
+        {
+          "url": "https://example.net/report?page=2",
+          "timestamp": 1796162800000
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "name": "history-expired-and-future",
+  "note": "Entries expire 72 hours after their timestamp, on both sides: the saved entry that is exactly 72 hours old leaves the list, and the incoming one that is older is never saved. One millisecond short of 72 hours is still kept. A timestamp in the future is set to the resolver's clock, so a device whose clock runs ahead cannot keep a link past its time.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [
+    {
+      "url": "https://example.net/report?page=2",
+      "timestamp": 1796162800000
+    },
+    {
+      "url": "https://example.com/saved-three-days-ago",
+      "timestamp": 1795910800000
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "history": true,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://example.com/sent-long-ago",
+          "timestamp": 1795907200000,
+          "meta": {
+            "title": "Too old"
+          }
+        },
+        {
+          "url": "https://example.com/almost-three-days-ago",
+          "timestamp": 1795910800001
+        },
+        {
+          "url": "https://example.com/from-a-clock-that-runs-ahead",
+          "timestamp": 1796170600000
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://example.com/from-a-clock-that-runs-ahead",
+          "timestamp": 1796170000000
+        },
+        {
+          "url": "https://example.net/report?page=2",
+          "timestamp": 1796162800000
+        },
+        {
+          "url": "https://example.com/almost-three-days-ago",
+          "timestamp": 1795910800001
+        }
+      ]
+    }
+  }
+}

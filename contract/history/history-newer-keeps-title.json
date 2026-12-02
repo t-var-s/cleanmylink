@@ -1,0 +1,57 @@
+{
+  "name": "history-newer-keeps-title",
+  "note": "The same link cleaned again on a device that has no title for it. The incoming entry is newer, so its timestamp wins, and it has no meta, so the saved meta stays: a title is never lost.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [
+    {
+      "url": "https://www.example.com/article?id=42",
+      "timestamp": 1796169700000,
+      "meta": {
+        "title": "An article about links",
+        "description": "How short links hide where they go.",
+        "siteName": "Example",
+        "canonical": "https://www.example.com/article"
+      }
+    },
+    {
+      "url": "https://example.net/report?page=2",
+      "timestamp": 1796162800000
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "history": true,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://www.example.com/article?id=42",
+          "timestamp": 1796169940000
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "entries": [
+        {
+          "url": "https://www.example.com/article?id=42",
+          "timestamp": 1796169940000,
+          "meta": {
+            "title": "An article about links",
+            "description": "How short links hide where they go.",
+            "siteName": "Example",
+            "canonical": "https://www.example.com/article"
+          }
+        },
+        {
+          "url": "https://example.net/report?page=2",
+          "timestamp": 1796162800000
+        }
+      ]
+    }
+  }
+}

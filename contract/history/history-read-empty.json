@@ -1,0 +1,22 @@
+{
+  "name": "history-read-empty",
+  "note": "An empty entries array is a plain read. Nothing is saved yet, so the answer is an empty list.",
+  "now": 1796170000000,
+  "token": "personal",
+  "stored": [],
+  "request": {
+    "method": "POST",
+    "history": true,
+    "body": {
+      "version": 1,
+      "entries": []
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "version": 1,
+      "entries": []
+    }
+  }
+}
