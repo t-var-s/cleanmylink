@@ -26,4 +26,6 @@ There is no public resolver. If you want one, you can run your own and it only a
 
 ## License
 
-[MIT](LICENSE)
+The app code is licensed under [MIT](LICENSE).
+
+The bundled fonts are licensed under the SIL Open Font License 1.1. See the notices for [Archivo Black](public/assets/licenses/ArchivoBlack-OFL.txt) and [Space Mono](public/assets/licenses/SpaceMono-OFL.txt).
