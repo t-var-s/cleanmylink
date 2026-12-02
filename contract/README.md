@@ -119,16 +119,17 @@ A resolver that answers the fixtures is correct. This is the behaviour the fixtu
 4. Parse `url`. Over 8 KB: `413`. Empty, not absolute, or not `http(s)`: `400`.
 5. Decide `listed = hosts.includes(url.hostname.toLowerCase())`.
 6. Optionally answer from a cache keyed by the exact request URL.
-7. Follow the chain, at most 5 hops:
+7. Optionally refuse with `429 rate-limited`. Count per token, and only requests that are about to fetch, so the manifest and a cached answer are never refused.
+8. Follow the chain, at most 5 hops:
    1. Check the hop's URL as described under Outbound safety; refuse with `403` on a match.
    2. `fetch` with `redirect: "manual"`, the per-hop timeout and the chain budget, a browser-like `User-Agent`, `Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.8`, and `Accept-Language: en`.
-   3. On `3xx` with `Location`: resolve the `Location` against the current URL, require `http(s)`, append, continue. A `3xx` without `Location` is handled as in 7.6.
+   3. On `3xx` with `Location`: resolve the `Location` against the current URL, require `http(s)`, append, continue. A `3xx` without `Location` is handled as in 8.6.
    4. On `2xx` HTML: read at most 64 KB of body. If a per-host extractor exists for this hostname, run it; if it yields a URL, append, continue. Otherwise look for `<meta http-equiv="refresh">` with a URL inside the read bytes; if found, append, continue. Otherwise this is the final page.
    5. On `2xx` non-HTML: final, no meta.
    6. On any other status, the chain ends there. When the host is listed and the chain already reached a URL different from the request, answer `200` with that URL, `expanded: true`, and no `meta`. Otherwise `502`.
-8. Parse meta from the final page's bytes: decode with the charset from `Content-Type`, then from a `<meta charset>` in the read bytes, then UTF-8; stop at `</head>` or the byte cap.
-9. Build the answer: `url` is the final URL when `listed`, else the request; `expanded` accordingly; `hops`; `meta`.
-10. Cache only `200` answers, if caching at all.
+9. Parse meta from the final page's bytes: decode with the charset from `Content-Type`, then from a `<meta charset>` in the read bytes, then UTF-8; stop at `</head>` or the byte cap.
+10. Build the answer: `url` is the final URL when `listed`, else the request; `expanded` accordingly; `hops`; `meta`.
+11. Cache only `200` answers, if caching at all.
 
 Suggested limits: 5 hops, 3 seconds per hop, 8 seconds for the chain, 64 KB per body read. A chain that exhausts its hops answers `502` rather than guessing, and a timeout answers `504`: in both cases the last URL might have led further. An error status carries no further `Location`, so it ends the chain whatever it says.
 
