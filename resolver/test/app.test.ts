@@ -1,9 +1,9 @@
 // The contract skeleton through app.request: configuration, method, token,
-// headers on every status, the manifest, and url validation.
+// headers on every status, the manifest, url validation, and the rate limit.
 
-import { describe, expect, it } from "vitest";
-import { MAX_URL_BYTES, tokensMatch } from "../src/app";
-import { DEFAULT_HOSTS } from "../src/config";
+import { describe, expect, it, vi } from "vitest";
+import { MAX_URL_BYTES, tokensMatch, type Deps } from "../src/app";
+import { DEFAULT_HOSTS, type ResolverEnv } from "../src/config";
 import { BASE_ENV, ORIGIN, TOKEN, appWith, resolveUrl } from "./helpers";
 
 const PAGE = {
@@ -27,7 +27,13 @@ function expectFixedHeaders(response: Response) {
 }
 
 // One request per status the resolver can answer, with what produces it.
-const STATUS_CASES: Array<{ status: number; url: string; init?: RequestInit; env?: Record<string, string> }> = [
+const STATUS_CASES: Array<{
+  status: number;
+  url: string;
+  init?: RequestInit;
+  env?: Record<string, string>;
+  deps?: Omit<Deps, "fetch">;
+}> = [
   { status: 200, url: resolveUrl(null) },
   { status: 200, url: resolveUrl("https://www.example.com/") },
   { status: 204, url: resolveUrl(null), init: { method: "OPTIONS" } },
@@ -36,14 +42,15 @@ const STATUS_CASES: Array<{ status: number; url: string; init?: RequestInit; env
   { status: 403, url: resolveUrl("http://127.0.0.1/") },
   { status: 405, url: resolveUrl(null), init: { method: "DELETE" } },
   { status: 413, url: resolveUrl(`https://www.example.com/?q=${"a".repeat(MAX_URL_BYTES)}`) },
+  { status: 429, url: resolveUrl("https://www.example.com/"), deps: { limit: async () => false } },
   { status: 500, url: resolveUrl(null), env: {} },
   { status: 502, url: resolveUrl("https://nowhere.example/") },
 ];
 
 describe("headers on every status", () => {
-  for (const { status, url, init, env } of STATUS_CASES) {
+  for (const { status, url, init, env, deps } of STATUS_CASES) {
     it(`${status} for an allowed origin`, async () => {
-      const { app } = appWith([PAGE]);
+      const { app } = appWith([PAGE], deps);
       const headers = { ...(init?.headers as Record<string, string>), Origin: ORIGIN };
       const response = await app.request(url, { ...init, headers }, env ?? BASE_ENV);
       expect(response.status).toBe(status);
@@ -52,7 +59,7 @@ describe("headers on every status", () => {
     });
 
     it(`${status} for a foreign origin`, async () => {
-      const { app } = appWith([PAGE]);
+      const { app } = appWith([PAGE], deps);
       const response = await app.request(url, { ...init, headers: { Origin: "https://evil.example" } }, env ?? BASE_ENV);
       expect(response.status).toBe(status);
       expect(response.headers.get("access-control-allow-origin")).toBeNull();
@@ -244,5 +251,101 @@ describe("url validation", () => {
       hops: ["https://www.example.com/"],
       meta: { title: "Example" },
     });
+  });
+});
+
+describe("rate limit", () => {
+  const LINK = "https://www.example.com/";
+
+  // A limiter that answers `allow` and records what it was asked.
+  function recording(allow = true) {
+    const calls: Array<{ env: ResolverEnv; key: string }> = [];
+    const limit = async (env: ResolverEnv, key: string) => {
+      calls.push({ env, key });
+      return allow;
+    };
+    return { calls, limit };
+  }
+
+  it("answers 429 rate-limited when the limiter refuses, without fetching", async () => {
+    const { app, upstream } = appWith([PAGE], { limit: async () => false });
+    const response = await app.request(resolveUrl(LINK), {}, BASE_ENV);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: "rate-limited", message: "too many requests for this token" });
+    expect(upstream.calls).toEqual([]);
+  });
+
+  it("asks with the request's env and the key personal, never the token", async () => {
+    const { calls, limit } = recording();
+    const { app } = appWith([PAGE], { limit });
+    const env = { ...BASE_ENV };
+    expect((await app.request(resolveUrl(LINK), {}, env)).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.env).toBe(env);
+    expect(calls[0]!.key).toBe("personal");
+    expect(calls[0]!.key).not.toContain(TOKEN);
+  });
+
+  it("is not asked for OPTIONS, the manifest, a wrong token, a bad url, a url over 8 KB, or a cached answer", async () => {
+    const { calls, limit } = recording();
+    const { app, upstream } = appWith([PAGE], { limit });
+    const cases: Array<{ name: string; url: string; init?: RequestInit; status: number }> = [
+      { name: "OPTIONS", url: resolveUrl(LINK), init: { method: "OPTIONS" }, status: 204 },
+      { name: "manifest", url: resolveUrl(null), status: 200 },
+      { name: "wrong token", url: resolveUrl(LINK, "wrong"), status: 401 },
+      { name: "bad url", url: resolveUrl("not a url"), status: 400 },
+      { name: "url over 8 KB", url: resolveUrl(`${LINK}?q=${"a".repeat(MAX_URL_BYTES)}`), status: 413 },
+    ];
+    for (const { name, url, init, status } of cases) {
+      expect((await app.request(url, init, BASE_ENV)).status, name).toBe(status);
+    }
+    expect(calls).toEqual([]);
+
+    expect((await app.request(resolveUrl(LINK), {}, BASE_ENV)).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect((await app.request(resolveUrl(LINK), {}, BASE_ENV)).status).toBe(200);
+    expect(upstream.calls).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("is asked for HEAD, which fetches like GET", async () => {
+    const { calls, limit } = recording(false);
+    const { app, upstream } = appWith([PAGE], { limit });
+    const response = await app.request(resolveUrl(LINK), { method: "HEAD" }, BASE_ENV);
+    expect(response.status).toBe(429);
+    expect(calls).toHaveLength(1);
+    expect(upstream.calls).toEqual([]);
+  });
+
+  it.each([
+    [
+      "throws",
+      () => {
+        throw new Error("limiter down");
+      },
+    ],
+    [
+      "rejects",
+      async () => {
+        throw new Error("limiter down");
+      },
+    ],
+  ])("lets the request through when the limiter %s", async (_, limit) => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { app, upstream } = appWith([PAGE], { limit });
+      expect((await app.request(resolveUrl(LINK), {}, BASE_ENV)).status).toBe(200);
+      expect(upstream.calls).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("limits nothing without a limiter", async () => {
+    const links = Array.from({ length: 70 }, (_, n) => `${LINK}?n=${n + 1}`);
+    const { app } = appWith(links.map((url) => ({ ...PAGE, url })));
+    for (const link of links) {
+      expect((await app.request(resolveUrl(link), {}, BASE_ENV)).status, link).toBe(200);
+    }
   });
 });
