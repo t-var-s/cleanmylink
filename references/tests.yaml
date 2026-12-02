@@ -744,14 +744,13 @@ automated:
       - renderHeadTags renders the production policy by default and the development policy with { development: true }
       - the head plugin's HTML transform injects the development policy only when the context carries a dev server, and the production policy otherwise
 
-  - id: sw-cross-origin
+  - id: sw-app-shell-cache
     type: build
     file: test/build.test.js
     command: npm test
     covers:
-      - the generated worker's fetch handler, run in a sandbox with a fake worker global, returns early for a GET to another origin without calling respondWith, caches.match, or fetch
-      - a same-origin GET still calls respondWith, caches.match, and fetch
-      - a same-origin POST is left to the browser
+      - cross-origin requests, non-GET requests, no-store requests, and URLs outside the app shell are left to the browser without a Cache Storage lookup
+      - a cacheable GET for a precached URL falls back to the network on a miss
 
   - id: resolver-contract-fixtures
     type: unit

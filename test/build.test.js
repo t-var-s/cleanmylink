@@ -197,8 +197,7 @@ function loadServiceWorker({ offline = false } = {}) {
             for (const pathname of paths) {
               cachedPaths.add(new URL(pathname, origin).href);
             }
-          },
-          async put() {}
+          }
         };
       },
       async keys() {
@@ -208,7 +207,7 @@ function loadServiceWorker({ offline = false } = {}) {
     async fetch(request) {
       calls.fetch.push(request.url);
       if (offline) throw new Error("Offline");
-      return { ok: true, clone: () => ({}) };
+      return { ok: true };
     }
   };
 
@@ -222,10 +221,10 @@ function loadServiceWorker({ offline = false } = {}) {
       listeners.get("install")({ waitUntil: (promise) => { installed = promise; } });
       await installed;
     },
-    async dispatchFetch({ url, method = "GET", mode }) {
+    async dispatchFetch({ url, method = "GET", mode, cache = "default" }) {
       let handled = null;
       listeners.get("fetch")({
-        request: { url, method, mode },
+        request: { url, method, mode, cache },
         respondWith(promise) {
           calls.respondWith.push(url);
           handled = promise;
@@ -245,24 +244,31 @@ test("generated service worker serves the Netlify settings navigation from the f
     assert.deepEqual(await worker.dispatchFetch({ url, mode: "navigate" }), { url: settings });
   }
   assert.deepEqual(worker.calls.fetch, []);
-  await assert.rejects(worker.dispatchFetch({ url: `${worker.origin}/settings?token=test` }), /Offline/);
 });
 
-test("generated service worker returns early for cross-origin requests and never calls respondWith", async () => {
+test("generated service worker only handles GETs for the precached app shell", async () => {
   const worker = loadServiceWorker();
+  const asset = `${worker.origin}/manifest.webmanifest`;
 
-  await worker.dispatchFetch({ url: "https://resolver.example.net/?token=abc&url=https%3A%2F%2Fbit.ly%2F3abc" });
-  await worker.dispatchFetch({ url: "http://localhost:8787/?token=dev" });
+  for (const request of [
+    { url: "https://resolver.example.net/" },
+    { url: "http://localhost:8787/" },
+    { url: "https://other.example/settings", mode: "navigate" },
+    { url: `${worker.origin}/api/resolver` },
+    { url: `${worker.origin}/assets/resolver` },
+    { url: `${asset}?version=2` },
+    { url: asset, cache: "no-store" },
+    { url: asset, method: "POST" }
+  ]) {
+    assert.equal(await worker.dispatchFetch(request), null);
+  }
+
   assert.deepEqual(worker.calls.respondWith, []);
   assert.deepEqual(worker.calls.match, []);
   assert.deepEqual(worker.calls.fetch, []);
 
-  const sameOrigin = `${worker.origin}/assets/app.js`;
-  await worker.dispatchFetch({ url: sameOrigin });
-  assert.deepEqual(worker.calls.respondWith, [sameOrigin]);
-  assert.deepEqual(worker.calls.match, [sameOrigin]);
-  assert.deepEqual(worker.calls.fetch, [sameOrigin]);
-
-  await worker.dispatchFetch({ url: sameOrigin, method: "POST" });
-  assert.equal(worker.calls.respondWith.length, 1);
+  assert.deepEqual(await worker.dispatchFetch({ url: asset }), { ok: true });
+  assert.deepEqual(worker.calls.respondWith, [asset]);
+  assert.deepEqual(worker.calls.match, [asset]);
+  assert.deepEqual(worker.calls.fetch, [asset]);
 });

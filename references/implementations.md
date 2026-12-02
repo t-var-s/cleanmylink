@@ -321,7 +321,7 @@ With a personal resolver address the history is also saved by the resolver, so a
 - **The answer** of either goes through `syncing.apply()` with the association captured when the request started. Incoming entries are validated and take that association. The history merge only combines metadata within an address. Across addresses, the most recent entry for a URL wins as a whole, with the on-device entry winning ties. The combined list keeps the device TTL and cap. When `entriesEqual()` detects a change, the app persists the result and re-renders in place
 - The window's `pagehide` calls `syncing.abort()` beside `resolving.abortAll()`: it aborts the full sync's `AbortController`, kept in `state.syncController`, and clears `state.syncAgain` so a queued run does not start on a hidden page. An aborted request resolves to `null` and applies nothing. A quick push has no controller and is left alone, which is the point of `keepalive`
 - A sync that brings the first links to a device with an empty history does not change the status: the default status is written on start and on the return from update mode, as before, so it reads `cleanmylink` from the next start
-- The service worker and the CSP needed no change: cross-origin requests already go to the network, and `connect-src` already allows any `https` host
+- Resolver requests go to the network even when the resolver shares the app's origin. The service worker bypasses requests with `cache: "no-store"`. The CSP allows connections to any `https` host
 
 Known limits, which the contract lists too: two devices of 100 entries end up with the newest 100 of the 200; a title that changed between two cleans can differ between devices until the link is cleaned again; timestamps come from each device's clock, so a device whose clock is behind saves entries that expire early, and one whose clock is ahead has its entries set to the resolver's clock, again at each sync and with a row written each time, until that clock passes them. A link cleaned and left at once relies on the `keepalive` push leaving the phone in the background; when it does not, the link reaches the store at the next full sync on that device.
 
@@ -491,12 +491,12 @@ The generated service worker uses a versioned cache name:
 Current behavior:
 
 - pre-caches the app shell on install
-- deletes old versioned caches on activate
+- deletes old Clean My Link caches on activate and preserves other apps' caches
 - claims clients after activation
 - listens for `{ type: "SKIP_WAITING" }`
-- returns early from the fetch handler, before `caches.match`, for any request whose origin is not `self.location.origin`, so a call to the link resolver goes straight to the network without waking the cache. The same-origin check that used to sit on the cache write is now this early return
-- serves cached same-origin GET responses first
-- caches successful same-origin GET responses after network fetches
+- handles only GET requests for the exact precached app-shell URLs and the extensionless Settings navigation
+- leaves `no-store` requests, including same-origin resolver calls, to the browser
+- uses the current version's cache and falls back to the network on a miss
 
 ### `public/manifest.webmanifest`
 
@@ -552,7 +552,7 @@ Current security-relevant measures in the codebase:
 - external links use `noopener noreferrer`
 - CSP disallows remote scripts, objects, and forms. `connect-src` is `'self' https:`, widened from `'self'` on 2026-10-18 so the page can reach the link resolver the user chose in settings, whose host cannot be known ahead of time. `script-src`, `style-src`, `img-src`, `object-src`, `base-uri`, and `form-action` are unchanged, so under `script-src 'self'` the loosening only matters to code the user already chose to run. CSP and CORS are two different gates on the same request: CSP is the policy the page imposes on itself, CORS is the resolver's allow list of origins that may read its answers. The dev server injects a development policy that also allows `http://localhost:*` and `http://127.0.0.1:*`; it never reaches `dist/`
 - the HTML CSP meta tag is generated from `site.config.mjs`, and `test/build.test.js` asserts the Netlify response header matches the same policy string
-- the service worker only writes successful same-origin GET responses into cache
+- the service worker caches only the built app shell at install time
 - a personal resolver syncs eligible history entries associated with that address. The resolver saves up to 100 cleaned links in its live history for up to 72 hours. SQLite point-in-time recovery has a separate retention window documented in the resolver README. The client keeps links with credentials or fragments local and validates incoming entries before displaying them. A shared address resolves links and the owner's log shows the hostname of each link the group resolves
 - the resolver endpoint, token included, is stored in plain text in IndexedDB like history. Browser requests omit cookies and use no custom headers. A resolve sends the offline-cleaned URL with its fragment removed and skips URLs with a username or password. A resolved URL reaches the clipboard and history only after the full local pipeline accepts it as an `http(s)` URL
 

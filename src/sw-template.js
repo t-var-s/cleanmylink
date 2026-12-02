@@ -1,6 +1,8 @@
 const APP_VERSION = "__APP_VERSION__";
-const CACHE_NAME = `cleanmylink-${APP_VERSION}`;
+const CACHE_PREFIX = "cleanmylink-";
+const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;
 const APP_SHELL = __APP_SHELL__;
+const APP_SHELL_URLS = new Set(APP_SHELL.map((path) => new URL(path, self.location.origin).href));
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -13,7 +15,7 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       )
     ).then(() => self.clients.claim())
@@ -27,37 +29,22 @@ self.addEventListener("message", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") {
+  const { request } = event;
+  // Resolver requests use no-store even when the resolver shares this origin.
+  if (request.method !== "GET" || request.cache === "no-store") {
     return;
   }
 
-  // A cross-origin request, such as a call to the link resolver, goes
-  // straight to the network without waking the cache.
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-
+  const url = new URL(request.url);
   // Netlify rewrites the settings link to its extensionless URL.
-  const cacheKey = event.request.mode === "navigate" && url.pathname === "/settings"
+  const cacheKey = request.mode === "navigate" && url.pathname === "/settings" && url.search === ""
     ? new URL("/settings.html", url).href
-    : event.request;
+    : url.href;
+  if (!APP_SHELL_URLS.has(cacheKey)) {
+    return;
+  }
 
   event.respondWith(
-    caches.match(cacheKey).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-
-      return fetch(event.request).then((response) => {
-        if (!response.ok) {
-          return response;
-        }
-
-        const responseClone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
-        return response;
-      });
-    })
+    caches.match(cacheKey, { cacheName: CACHE_NAME }).then((cached) => cached ?? fetch(request))
   );
 });
