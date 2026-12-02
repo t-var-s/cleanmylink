@@ -498,3 +498,150 @@ test("resolve returns null on every error status, a thrown fetch, a timeout, and
   assert.equal(await createResolver({ fetch, settings: createSettings() }).resolve("not a url"), null);
   assert.equal(fetched, 0);
 });
+
+// History. The fixtures under contract/history/ have their own shape; the
+// client only sends entries and hands the answer's list on, so it plays the
+// recorded responses and leaves the merge to test/sync.test.js.
+const historyDir = path.join(contractDir, "history");
+const historyFixtures = fs
+  .readdirSync(historyDir)
+  .filter((file) => file.endsWith(".json"))
+  .sort()
+  .map((file) => JSON.parse(fs.readFileSync(path.join(historyDir, file), "utf8")));
+const historyManifest = historyFixtures.find((fixture) => fixture.name === "history-manifest").response.body;
+
+function createHistorySettings(overrides = {}) {
+  return createSettings({
+    manifest: { fetchedAt: 1, hosts: historyManifest.hosts, features: historyManifest.features },
+    ...overrides
+  });
+}
+
+test("hasHistory reads the feature from the live manifest", () => {
+  let settings = createSettings();
+  const resolver = createResolver({ fetch: async () => null, settings: () => settings });
+
+  assert.equal(resolver.hasHistory(), false);
+  settings = createHistorySettings();
+  assert.equal(resolver.hasHistory(), true);
+  settings = createHistorySettings({ endpoint: null });
+  assert.equal(resolver.hasHistory(), false);
+  settings = { endpoint, manifest: null };
+  assert.equal(resolver.hasHistory(), false);
+  settings = { endpoint, manifest: { features: "history" } };
+  assert.equal(resolver.hasHistory(), false);
+  assert.equal(createResolver({ fetch: async () => null }).hasHistory(), false);
+  assert.deepEqual(normalizeManifest(historyManifest).features, ["redirects", "meta", "history"]);
+});
+
+test("syncHistory posts the entries as a simple request with only the history parameter added", async () => {
+  const calls = [];
+  const saved = [{ url: "https://example.com/saved", timestamp: 5 }];
+  const resolver = createResolver({
+    fetch: async (input, init) => {
+      calls.push({ url: String(input), init });
+      return jsonResponse(200, { version: 1, entries: saved });
+    },
+    settings: createHistorySettings()
+  });
+  const entries = [
+    { url: "https://example.com/a", timestamp: 7, meta: { title: "A" } },
+    { url: "https://example.com/b", timestamp: 6 }
+  ];
+
+  assert.deepEqual(await resolver.syncHistory(entries), saved);
+  assert.equal(calls.length, 1);
+  const requested = new URL(calls[0].url);
+  assert.equal(requested.origin + requested.pathname, "https://resolver.example.net/");
+  assert.deepEqual([...requested.searchParams.entries()], [
+    ["token", "dev"],
+    ["history", "1"]
+  ]);
+  assert.equal(calls[0].init.method, "POST");
+  // A string body and no headers: the browser labels it text/plain, so the
+  // request needs no preflight.
+  assert.equal(typeof calls[0].init.body, "string");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { version: 1, entries });
+  assert.equal(calls[0].init.headers, undefined);
+  assert.equal(calls[0].init.credentials, "omit");
+  assert.equal(calls[0].init.cache, "no-store");
+  assert.equal(calls[0].init.redirect, "error");
+  assert.equal(calls[0].init.keepalive, false);
+  assert.ok(calls[0].init.signal instanceof AbortSignal);
+
+  await resolver.syncHistory([], { keepalive: true });
+  assert.equal(calls[1].init.keepalive, true);
+  assert.deepEqual(JSON.parse(calls[1].init.body), { version: 1, entries: [] });
+});
+
+test("syncHistory hands on the recorded list of every 200 history fixture and null for the others", async () => {
+  for (const fixture of historyFixtures.filter((candidate) => candidate.request.history)) {
+    const resolver = createResolver({
+      fetch: async () => jsonResponse(fixture.response.status, fixture.response.body),
+      settings: createHistorySettings()
+    });
+    const answer = await resolver.syncHistory(fixture.request.body?.entries ?? []);
+
+    assert.deepEqual(
+      answer,
+      fixture.response.status === 200 ? fixture.response.body.entries : null,
+      fixture.name
+    );
+  }
+});
+
+test("syncHistory returns null on every other outcome and never throws", async () => {
+  const answers = [
+    jsonResponse(401, { error: "bad-token", message: "token missing or wrong" }),
+    jsonResponse(429, { error: "rate-limited", message: "too many requests for this token" }),
+    jsonResponse(502, { error: "upstream", message: "unexpected failure" }),
+    new Response("not json", { status: 200 }),
+    jsonResponse(200, { version: 1 }),
+    jsonResponse(200, { version: 1, entries: { url: "https://example.com/" } }),
+    jsonResponse(200, [{ url: "https://example.com/", timestamp: 1 }]),
+    jsonResponse(200, null)
+  ];
+
+  for (const answer of answers) {
+    const resolver = createResolver({ fetch: async () => answer, settings: createHistorySettings() });
+    assert.equal(await resolver.syncHistory([]), null);
+  }
+
+  assert.equal(
+    await createResolver({
+      fetch: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      settings: createHistorySettings()
+    }).syncHistory([]),
+    null
+  );
+  assert.equal(
+    await createResolver({ fetch: abortingFetch(), settings: createHistorySettings() })
+      .syncHistory([], { timeoutMs: 5 }),
+    null
+  );
+
+  const controller = new AbortController();
+  const pending = createResolver({ fetch: abortingFetch(), settings: createHistorySettings() })
+    .syncHistory([], { signal: controller.signal, timeoutMs: 60000 });
+  controller.abort();
+  assert.equal(await pending, null);
+});
+
+test("syncHistory makes no request without the feature, without an endpoint, or without a list", async () => {
+  let fetched = 0;
+  const fetch = async () => {
+    fetched += 1;
+    return jsonResponse(200, { version: 1, entries: [] });
+  };
+
+  assert.equal(await createResolver({ fetch, settings: createSettings() }).syncHistory([]), null);
+  assert.equal(
+    await createResolver({ fetch, settings: createHistorySettings({ endpoint: null }) }).syncHistory([]),
+    null
+  );
+  assert.equal(await createResolver({ fetch, settings: createHistorySettings() }).syncHistory(null), null);
+  assert.equal(await createResolver({ fetch }).syncHistory([]), null);
+  assert.equal(fetched, 0);
+});

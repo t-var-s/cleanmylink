@@ -1,12 +1,14 @@
 // Client for the optional link resolver, a service the user runs and pastes
 // into settings. Pure module with injected fetch, like transforms.js. The
-// contract is version 1 of the resolver's manifest and resolve responses;
-// the fixtures under contract/ are the reference.
+// contract is version 1 of the resolver's manifest, resolve responses, and
+// saved history; the fixtures under contract/ are the reference.
 
 export const resolverServiceName = "cleanmylink-resolver";
 export const resolverContractVersion = 1;
 export const manifestTimeoutMs = 5000;
 export const resolveTimeoutMs = 10000;
+export const historyTimeoutMs = 10000;
+export const historyFeature = "history";
 
 export const metaFieldCaps = {
   title: 300,
@@ -176,6 +178,22 @@ function requestInit(signal) {
   };
 }
 
+// The history request is a POST whose body is a string and which sets no
+// header of its own, so the browser labels it text/plain and it stays a CORS
+// simple request like the GETs. keepalive lets it outlive the page, for a
+// link cleaned right before the app is left; such a body is limited to 64 KB.
+function historyRequestInit(body, signal, keepalive) {
+  return {
+    method: "POST",
+    body,
+    credentials: "omit",
+    cache: "no-store",
+    redirect: "error",
+    keepalive,
+    signal
+  };
+}
+
 function combineSignals(signal, timeoutMs) {
   const signals = [];
 
@@ -230,6 +248,17 @@ export function createResolver({ fetch: fetchFn, settings = null, now = Date.now
 
     isListedHost(url) {
       return isHostListed(url, getSettings()?.manifest?.hosts);
+    },
+
+    // Whether the resolver keeps a history for this address: the stored
+    // manifest lists the feature only for a token that may use it.
+    hasHistory() {
+      const features = getSettings()?.manifest?.features;
+      return (
+        resolver.isConfigured() &&
+        Array.isArray(features) &&
+        features.includes(historyFeature)
+      );
     },
 
     // Resolves to { fetchedAt, hosts, features } or throws a ResolverError
@@ -298,6 +327,38 @@ export function createResolver({ fetch: fetchFn, settings = null, now = Date.now
         }
 
         return withFragment(normalizeResolveResponse(await response.json()), fragment);
+      } catch {
+        return null;
+      }
+    },
+
+    // Sends the entries to the resolver's history and resolves to the whole
+    // saved list as the resolver answered it, untrusted, or to null. An empty
+    // list is a plain read. Never throws, like resolve(): every error status,
+    // thrown fetch, and timeout is one outcome, no answer.
+    async syncHistory(entries, { signal, timeoutMs = historyTimeoutMs, keepalive = false } = {}) {
+      const endpoint = parseHttpUrl(getSettings()?.endpoint);
+      if (!endpoint || !resolver.hasHistory() || !Array.isArray(entries)) {
+        return null;
+      }
+
+      endpoint.searchParams.set("history", "1");
+
+      try {
+        const response = await fetchFn(
+          endpoint.href,
+          historyRequestInit(
+            JSON.stringify({ version: resolverContractVersion, entries }),
+            combineSignals(signal, timeoutMs),
+            keepalive
+          )
+        );
+        if (response.status !== 200) {
+          return null;
+        }
+
+        const body = await response.json();
+        return isRecord(body) && Array.isArray(body.entries) ? body.entries : null;
       } catch {
         return null;
       }
