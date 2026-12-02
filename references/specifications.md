@@ -7,7 +7,7 @@ The app is intentionally single-purpose:
 - one primary action button
 - one live status message
 - one local recent-links list
-- no accounts, sync, or server-side state
+- identifiers, syncs, or server-side state are all optional
 
 The only server that ever sees a link is a link resolver the user chooses in settings, typically one they run themselves. When one is set, it receives every link the user cleans, without its `#fragment`, and never a link containing a username or password.
 
@@ -148,7 +148,7 @@ Example:
 ## History behavior
 
 - Only cleaned HTTP(S) URLs are stored in history.
-- History is saved locally on the user's device.
+- History is saved locally on the user's device, optionally in their backend
 - Entries expire after 72 hours.
 - Invalid or expired entries are discarded before rendering.
 - Duplicate URLs are de-duplicated so the newest clean wins.
