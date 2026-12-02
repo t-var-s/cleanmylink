@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { bootApp, createApp } from "../src/app.js";
+import { resolverHistoryId } from "../src/sync.js";
 
 function deferred() {
   let resolve;
@@ -2632,14 +2633,20 @@ function trackStatuses(app) {
   return statuses;
 }
 
-test("app syncs the whole history after the manifest refresh on start and merges the answer", async () => {
+test("app syncs history scoped to the current address after refreshing the manifest", async () => {
   const now = Date.now();
+  const resolverId = await resolverHistoryId(resolverEndpoint);
+  const otherId = await resolverHistoryId(resolverEndpoint.replace("token=abc", "token=other"));
   const local = { url: "https://example.com/local", timestamp: now - 60_000, meta: { title: "Local" } };
   const both = { url: "https://example.com/both", timestamp: now - 120_000 };
-  const fragment = { url: "https://example.com/docs#install", timestamp: now - 180_000 };
-  const credentials = { url: "https://user:pass@example.com/private", timestamp: now - 240_000 };
+  const fragment = { url: "https://example.com/docs#install", timestamp: now - 180_000, resolverId };
+  const credentials = { url: "https://user:pass@example.com/private", timestamp: now - 240_000, resolverId };
+  const legacy = { url: "https://example.com/legacy", timestamp: now - 300_000 };
+  const other = { url: "https://example.com/other", timestamp: now - 360_000, resolverId: otherId };
   const remote = { url: "https://example.com/remote", timestamp: now - 90_000, meta: { title: "From the phone" } };
-  const harness = createSyncHarness({ historyEntries: [local, both, fragment, credentials] });
+  const harness = createSyncHarness({ historyEntries: [
+    { ...local, resolverId }, { ...both, resolverId }, fragment, credentials, legacy, other
+  ] });
   const { app, documentObject, resolver, historyWrites, errors } = harness;
   const list = documentObject.querySelector("#history-list");
   const statuses = trackStatuses(app);
@@ -2647,7 +2654,7 @@ test("app syncs the whole history after the manifest refresh on start and merges
   await app.init();
   assert.equal(resolver.calls.length, 1, "only the manifest refresh until it settles");
   assert.equal(isHistoryCall(resolver.calls[0]), false);
-  assert.equal(list.children.length, 4);
+  assert.equal(list.children.length, 6);
 
   answerManifest(resolver.calls[0]);
   await app.state.manifestRefresh;
@@ -2661,24 +2668,30 @@ test("app syncs the whole history after the manifest refresh on start and merges
   assert.equal(call.init.headers, undefined);
   assert.equal(call.init.credentials, "omit");
   assert.equal(call.init.keepalive, false);
-  // Every local entry but the two that never leave the device.
   assert.deepEqual(JSON.parse(call.init.body), { version: 1, entries: [local, both] });
+  assert.equal(app.syncing.push(legacy.url), null);
+  assert.equal(app.syncing.push(other.url), null);
 
   const writesBefore = historyWrites.length;
-  call.answer(200, { version: 1, entries: [remote, { ...both, meta: { title: "A late title" } }] });
+  call.answer(200, { version: 1, entries: [
+    { ...remote, resolverId: otherId },
+    { ...both, meta: { title: "A late title" } }
+  ] });
   assert.equal(await app.state.startSync, true);
 
   // Merged, not replaced: the entries the resolver does not have stay.
   assert.deepEqual(app.state.historyEntries, [
-    local,
-    remote,
-    { ...both, meta: { title: "A late title" } },
+    { ...local, resolverId },
+    { ...remote, resolverId },
+    { ...both, resolverId, meta: { title: "A late title" } },
     fragment,
-    credentials
+    credentials,
+    legacy,
+    other
   ]);
   assert.equal(historyWrites.length, writesBefore + 1);
   assert.deepEqual(historyWrites.at(-1), app.state.historyEntries);
-  assert.equal(list.children.length, 5);
+  assert.equal(list.children.length, 7);
   assert.ok(list.children.every((item) => item.className === "history-item"), "nothing is marked new");
   assert.equal(list.classes.has("is-entering"), false);
   assert.deepEqual(statuses, []);
@@ -2686,11 +2699,48 @@ test("app syncs the whole history after the manifest refresh on start and merges
   assert.deepEqual(errors, []);
 });
 
+test("switching resolver addresses keeps earlier history local without carrying its metadata over", async () => {
+  const first = createSyncHarness();
+  const earlier = {
+    url: "https://example.com/article",
+    timestamp: Date.now() - 60_000,
+    meta: { title: "From the first resolver" }
+  };
+  await initWithSync(first, [earlier]);
+
+  const secondEndpoint = resolverEndpoint.replace("token=abc", "token=other");
+  const second = createSyncHarness({
+    historyEntries: first.historyWrites.at(-1),
+    resolverSettings: { endpoint: secondEndpoint, manifest: syncManifest }
+  });
+  const firstCall = await initWithSync(second, [{ url: earlier.url, timestamp: earlier.timestamp }]);
+  assert.deepEqual(sentEntries(firstCall), []);
+  assert.deepEqual(second.app.state.historyEntries, first.historyWrites.at(-1));
+
+  await pasteOnPage(second.documentObject, earlier.url);
+  const [resolve, push] = second.resolver.calls;
+  const [saved] = second.app.state.historyEntries;
+  assert.deepEqual(saved, {
+    url: earlier.url,
+    timestamp: saved.timestamp,
+    resolverId: await resolverHistoryId(secondEndpoint)
+  });
+  assert.deepEqual(sentEntries(push), [{ url: earlier.url, timestamp: saved.timestamp }]);
+  assert.equal(new URL(push.url).searchParams.get("token"), "other");
+
+  resolve.answer(200, { url: earlier.url, expanded: false });
+  push.answer(200, { version: 1, entries: sentEntries(push) });
+  await flush();
+  await second.clock.advance(2000);
+  assert.deepEqual(second.errors, []);
+});
+
 test("app leaves the history alone when the answer changes nothing, and shows nothing when the sync fails", async () => {
   const now = Date.now();
+  const resolverId = await resolverHistoryId(resolverEndpoint);
   const local = [
-    { url: "https://example.com/a", timestamp: now - 60_000, meta: { title: "A" } },
-    { url: "https://example.com/b", timestamp: now - 120_000 }
+    { url: "https://example.com/a", timestamp: now - 60_000, meta: { title: "A" }, resolverId },
+    { url: "https://example.com/b", timestamp: now - 120_000, resolverId }
   ];
   const harness = createSyncHarness({ historyEntries: local });
   const { app, documentObject, windowObject, resolver, historyWrites, errors } = harness;
@@ -2730,8 +2780,9 @@ test("app leaves the history alone when the answer changes nothing, and shows no
 
 test("app runs a full sync on focus, on becoming visible, and on coming back online, one at a time", async () => {
   const now = Date.now();
+  const resolverId = await resolverHistoryId(resolverEndpoint);
   const harness = createSyncHarness({
-    historyEntries: [{ url: "https://example.com/a", timestamp: now - 60_000 }]
+    historyEntries: [{ url: "https://example.com/a", timestamp: now - 60_000, resolverId }]
   });
   const { app, documentObject, windowObject, resolver, errors } = harness;
 
@@ -2767,7 +2818,7 @@ test("app runs a full sync on focus, on becoming visible, and on coming back onl
   assert.equal(app.state.syncAgain, true);
   const second = app.state.syncRun;
 
-  const added = { url: "https://example.com/added", timestamp: now };
+  const added = { url: "https://example.com/added", timestamp: now, resolverId };
   app.state.historyEntries = [added, ...app.state.historyEntries];
   resolver.calls[0].answer(200, { version: 1, entries: sentEntries(resolver.calls[0]) });
   await flush();
@@ -2830,7 +2881,7 @@ test("app pushes the one entry a clean saved with keepalive, without the clean w
 
   // The answer brings a link from another device; it is merged in place.
   const remote = { url: "https://example.com/remote", timestamp: now - 30_000, meta: { title: "From the phone" } };
-  push.answer(200, { version: 1, entries: [saved, remote, older] });
+  push.answer(200, { version: 1, entries: [sentEntries(push)[0], remote] });
   await flush();
   assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), [saved.url, remote.url, older.url]);
   // Mobile order, oldest first; nothing is marked new on a merge.
@@ -2853,7 +2904,7 @@ test("app pushes the one entry a clean saved with keepalive, without the clean w
   assert.deepEqual(sentEntries(titled), [
     { url: saved.url, timestamp: saved.timestamp, meta: { title: "An article about links" } }
   ]);
-  titled.answer(200, { version: 1, entries: [app.state.historyEntries[0], remote, older] });
+  titled.answer(200, { version: 1, entries: [sentEntries(titled)[0], remote] });
   await flush();
 
   assert.equal(historyWrites.length, 3, "the title was written once and the last answer changed nothing");
@@ -2877,7 +2928,9 @@ test("app keeps the title when the answer to the first push arrives after it", a
   push.answer(200, { version: 1, entries: [untitled] });
   await flush();
 
-  assert.deepEqual(app.state.historyEntries, [{ ...untitled, meta: { title: "Late" } }]);
+  assert.deepEqual(app.state.historyEntries, [
+    { ...untitled, resolverId: await resolverHistoryId(resolverEndpoint), meta: { title: "Late" } }
+  ]);
   await clock.advance(app.config.revealHoldMs + app.config.animationTimeoutMs + app.config.resultHoldMs);
   assert.deepEqual(errors, []);
 });
@@ -2931,6 +2984,7 @@ test("app treats a sync answer as untrusted, prunes what expired, and keeps the 
   assert.deepEqual(app.state.historyEntries[0], {
     url: "https://example.com/remote",
     timestamp: now - 30_000,
+    resolverId: await resolverHistoryId(resolverEndpoint),
     meta: { title: "Remote title" }
   });
   assert.deepEqual(app.state.historyEntries.slice(1), local.slice(0, 99));
@@ -2966,7 +3020,8 @@ test("app does not sync without the history feature, offline, or without a resol
   await gained.app.state.manifestRefresh;
   await flush();
   assert.equal(historyCalls(gained.resolver).length, 1);
-  historyCalls(gained.resolver)[0].answer(200, { version: 1, entries: [entry] });
+  assert.deepEqual(sentEntries(historyCalls(gained.resolver)[0]), []);
+  historyCalls(gained.resolver)[0].answer(200, { version: 1, entries: [] });
   assert.equal(await gained.app.state.startSync, false);
 
   const offline = createSyncHarness({ historyEntries: [entry], navigatorOverrides: { onLine: false } });
@@ -2975,6 +3030,12 @@ test("app does not sync without the history feature, offline, or without a resol
   await offline.windowObject.dispatchEvent({ type: "focus" });
   await pasteOnPage(offline.documentObject, "https://www.example.com/article");
   assert.deepEqual(offline.resolver.calls, []);
+  offline.navigatorObject.onLine = true;
+  await offline.windowObject.dispatchEvent({ type: "online" });
+  const [reconnect] = historyCalls(offline.resolver);
+  assert.deepEqual(sentEntries(reconnect).map(({ url }) => url), ["https://www.example.com/article"]);
+  reconnect.answer(200, { version: 1, entries: sentEntries(reconnect) });
+  await offline.app.state.syncRun;
 
   const unset = createHarness({ historyEntries: [entry] });
   await unset.app.init();

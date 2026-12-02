@@ -112,7 +112,7 @@ Merge, for each incoming entry against the saved one with the same `url`:
 3. The incoming one is not newer: the saved `timestamp`, and the saved `meta` when there is one, else the incoming `meta`. This is how a title that arrives late reaches an entry already saved.
 4. Then entries whose `timestamp` is 72 hours old or older are dropped, the rest sorted newest first with ties by `url`, and the first 100 kept.
 
-The client merges the answer into its own list with the same rules and does not replace the list with it, so an entry the resolver refused, or one the client never sent, stays on the device.
+The client sends eligible entries associated with the current personal address. Entries without an address association stay on the device. It associates entries from the response with the address that answered and applies the merge rules within that association. If the same URL appears under different addresses, the client displays the most recent entry with its own metadata.
 
 Reference behaviour, after the configuration, method, and token steps under [Reference behaviour](#reference-behaviour):
 

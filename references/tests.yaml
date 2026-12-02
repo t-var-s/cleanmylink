@@ -626,7 +626,10 @@ automated:
     file: test/app.test.js
     command: npm test
     covers:
-      - on start the first history request leaves only after the manifest refresh has settled, as POST with the history parameter, no headers, credentials omit, keepalive false, and every local entry but those with a fragment or with credentials
+      - after the startup manifest refresh, the history POST sends only eligible entries associated with the current address, with no headers, credentials omit, and keepalive false
+      - entries without an association or with a different address stay visible locally and are excluded from both kinds of push
+      - the client leaves its resolver ID out of the request and assigns the responding address's ID to incoming entries
+      - switching tokens on the same host creates a new association, and re-cleaning the same URL under it sends only the new entry and its own metadata
       - the answer is merged and not replaced, so local-only entries stay, a remote entry and a late title arrive, the list is written once and re-rendered with nothing marked new, and no status changes
       - an answer that changes nothing writes nothing and does not re-render; 403, 429, 502, a body without entries, and a thrown fetch all leave the history, the status, and the error log alone
       - focus, visibilitychange to visible, and online each start a full sync, and going hidden starts none
@@ -637,6 +640,7 @@ automated:
       - a link with a fragment or with credentials is saved locally and never pushed, plain text is not pushed, and push returns null for them and for a url that is not saved
       - an untrusted answer is normalised, its bad and expired entries dropped, and the list capped at the newest 100
       - a manifest without history, a refreshed manifest that lost it, onLine false, and no resolver all mean no history request; a refreshed manifest that gained it starts the first sync
+      - a link cleaned offline under a personal address is associated with that address and syncs on reconnect
       - pagehide aborts the full sync's signal, stops a queued run, writes nothing, and leaves the keepalive push's signal alone; the next focus syncs again
 
   - id: settings-controller-domain-settings

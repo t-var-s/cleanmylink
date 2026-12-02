@@ -19,7 +19,7 @@ The app cleans links offline and needs no server. Two things cannot be done in a
 - [`resolver/`](resolver/README.md) is a resolver you can deploy to your own Cloudflare account, on the free plan. Its README has the steps.
 - [`contract/`](contract/README.md) is what the app expects from a resolver, with test fixtures, for anyone who would rather build their own.
 
-There is no public resolver. If you want one, you can run your own and it only answers to your token. With that token it also keeps your recent links for 72 hours, so the history is the same on each of your devices. A second token, if you set one, gives a few people you trust an address that expands links and keeps nothing.
+There is no public resolver. If you want one, you can run your own and it only answers to your token. A personal address syncs recent links cleaned while that address is active. The resolver shows those links on your other devices for up to 72 hours. A second token, if you set one, gives a few people you trust an address that expands links and keeps nothing.
 
 <img width="1419" height="2796" alt="IMG_8910-portrait" src="https://github.com/user-attachments/assets/ddb09926-b256-4149-82cc-f19fc960b1be" />
 

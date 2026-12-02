@@ -3,7 +3,7 @@ import { createStorageAdapter } from "./storage.js";
 import { composeEnabledTransforms, getDefaultResolverSettings } from "./settings-storage.js";
 import { diffSegments } from "./diff.js";
 import { createResolver, normalizeMeta } from "./resolver.js";
-import { entriesEqual, isSyncable, mergeEntries } from "./sync.js";
+import { entriesEqual, entriesForResolver, mergeResolverEntries, resolverHistoryId } from "./sync.js";
 
 export function createApp({
   documentObject = globalThis.document,
@@ -97,6 +97,7 @@ export function createApp({
       heightAnimations: new Map(),
       enabledTransforms: sharedTransforms.defaultEnabledTransforms,
       resolverSettings: getDefaultResolverSettings(),
+      resolverHistoryId: undefined,
       manifestRefresh: null,
       // Resolve requests in flight, keyed by the offline-cleaned URL.
       pendingResolves: new Map(),
@@ -127,6 +128,9 @@ export function createApp({
           app.state.resolverSettings = getDefaultResolverSettings();
           consoleObject.error("Resolver settings storage read failed", error);
         }
+
+        app.state.resolverHistoryId = await resolverHistoryId(app.state.resolverSettings.endpoint)
+          .catch(() => undefined);
       },
 
       // Refetches the manifest in the background on app start, so the host
@@ -254,13 +258,13 @@ export function createApp({
 
       // Attaches a late answer's meta to the history entry the clean saved,
       // and re-renders the list in place when it did attach.
-      async attachLate(url, request) {
+      async attachLate(url, request, resolverId) {
         const answer = await request.promise;
         if (!answer?.meta) {
           return false;
         }
 
-        const attached = await app.history.attachMeta(url, answer.meta);
+        const attached = await app.history.attachMeta(url, answer.meta, resolverId);
         if (attached) {
           app.ui.renderHistory();
           app.syncing.push(url);
@@ -276,13 +280,17 @@ export function createApp({
     // the transformation display never wait for a sync, and a failed sync
     // shows nothing.
     syncing: {
+      activeResolverId() {
+        return app.resolver.hasHistory() ? app.state.resolverHistoryId : undefined;
+      },
+
       // Off unless the stored manifest lists the feature, which a shared
       // address never does, and while the device is offline.
       isEnabled() {
-        return app.resolver.hasHistory() && navigatorObject.onLine !== false;
+        return Boolean(app.syncing.activeResolverId()) && navigatorObject.onLine !== false;
       },
 
-      // A full sync sends every local entry that may leave the device and
+      // A full sync sends this address's entries that may leave the device and
       // merges the answer. One runs at a time. A request during one runs
       // once more after it only when the local list changed meanwhile, so
       // that change is sent; the events that arrive together when the app
@@ -321,7 +329,8 @@ export function createApp({
           const controller = new AbortController();
           app.state.syncController = controller;
 
-          const sent = app.state.historyEntries.filter(isSyncable);
+          const resolverId = app.syncing.activeResolverId();
+          const sent = entriesForResolver(app.state.historyEntries, resolverId);
           const answer = await app.resolver.syncHistory(
             sent,
             { signal: controller.signal, timeoutMs: app.config.syncTimeoutMs }
@@ -333,10 +342,10 @@ export function createApp({
 
           // Read before the answer is merged: what differs from what was
           // sent can only have changed on this device while the request ran.
-          const stale = !entriesEqual(sent, app.state.historyEntries.filter(isSyncable));
+          const stale = !entriesEqual(sent, entriesForResolver(app.state.historyEntries, resolverId));
 
           if (answer && !controller.signal.aborted) {
-            changed = (await app.syncing.apply(answer)) || changed;
+            changed = (await app.syncing.apply(answer, resolverId)) || changed;
           }
 
           again = app.state.syncAgain && stale && app.syncing.isEnabled();
@@ -356,14 +365,18 @@ export function createApp({
           return null;
         }
 
-        const entry = app.state.historyEntries.find((candidate) => candidate.url === url);
-        if (!entry || !isSyncable(entry)) {
+        const resolverId = app.syncing.activeResolverId();
+        const entries = entriesForResolver(
+          app.state.historyEntries.filter((entry) => entry.url === url),
+          resolverId
+        );
+        if (!entries.length) {
           return null;
         }
 
         return app.resolver
-          .syncHistory([entry], { keepalive: true, timeoutMs: app.config.syncTimeoutMs })
-          .then((answer) => (answer ? app.syncing.apply(answer) : false))
+          .syncHistory(entries, { keepalive: true, timeoutMs: app.config.syncTimeoutMs })
+          .then((answer) => (answer ? app.syncing.apply(answer, resolverId) : false))
           .catch((error) => {
             consoleObject.error("History sync failed", error);
             return false;
@@ -375,9 +388,9 @@ export function createApp({
       // The answer is untrusted like stored history and goes through the same
       // checks. Renders only when the list changed, with no new entry marked,
       // which animates nothing.
-      async apply(incoming) {
+      async apply(incoming, resolverId) {
         const current = app.state.historyEntries;
-        const merged = mergeEntries(current, incoming, Date.now(), {
+        const merged = mergeResolverEntries(current, incoming, resolverId, Date.now(), {
           ttlMs: app.config.historyTtlMs,
           limit: app.config.historyLimit
         })
@@ -431,19 +444,21 @@ export function createApp({
         }
       },
 
-      // The same URL saved again moves to the front and keeps the meta it
-      // already had unless the new clean brings its own.
-      async save(url, meta = null) {
+      // The same URL saved again moves to the front and can inherit meta from
+      // the previous clean under the same resolver association.
+      async save(url, meta = null, resolverId) {
         if (!app.transforms.isSafeHttpUrl(url)) {
           return;
         }
 
-        const previous = app.state.historyEntries.find((entry) => entry.url === url);
+        const previous = app.state.historyEntries.find((entry) =>
+          entry.url === url && entry.resolverId === resolverId);
         const entries = app.state.historyEntries.filter((entry) => entry.url !== url);
         entries.unshift(
           app.history.normalizeEntry({
             url,
             timestamp: Date.now(),
+            resolverId,
             meta: normalizeMeta(meta) || previous?.meta
           })
         );
@@ -454,8 +469,9 @@ export function createApp({
       // A resolver answer that arrives after the entry was saved. Returns
       // false when the entry is gone, de-duplicated away or pruned, or when
       // nothing in the answer survives normalisation; the caller re-renders.
-      async attachMeta(url, meta) {
-        const entry = app.state.historyEntries.find((candidate) => candidate.url === url);
+      async attachMeta(url, meta, resolverId) {
+        const entry = app.state.historyEntries.find((candidate) =>
+          candidate.url === url && candidate.resolverId === resolverId);
         const normalized = normalizeMeta(meta);
 
         if (!entry || !normalized) {
@@ -479,9 +495,14 @@ export function createApp({
       // is dropped whole, and the entry survives with its url and timestamp.
       normalizeEntry(entry) {
         const meta = normalizeMeta(entry.meta);
-        return meta
-          ? { url: entry.url, timestamp: entry.timestamp, meta }
-          : { url: entry.url, timestamp: entry.timestamp };
+        const normalized = { url: entry.url, timestamp: entry.timestamp };
+        if (typeof entry.resolverId === "string" && /^[a-f0-9]{64}$/.test(entry.resolverId)) {
+          normalized.resolverId = entry.resolverId;
+        }
+        if (meta) {
+          normalized.meta = meta;
+        }
+        return normalized;
       },
 
       isValidEntry(entry) {
@@ -1193,6 +1214,7 @@ export function createApp({
         const cleaning = { ...offline, source };
         app.state.lastResult = cleaning;
 
+        const resolverId = app.syncing.activeResolverId();
         const request = app.resolving.start(offline);
         const awaited = request !== null && app.resolver.isListedHost(offline.output);
         let outcome = null;
@@ -1253,13 +1275,13 @@ export function createApp({
           // An answer that already arrived saves its meta with the entry; a
           // later one attaches to the entry under the clipboard outcome.
           const meta = request?.settled ? request.answer?.meta ?? null : null;
-          await app.history.save(cleaning.output, meta);
+          await app.history.save(cleaning.output, meta, resolverId);
           app.ui.renderHistory({ newUrl: cleaning.output });
 
           app.syncing.push(cleaning.output);
 
           if (request && !request.settled) {
-            app.resolving.attachLate(cleaning.output, request);
+            app.resolving.attachLate(cleaning.output, request, resolverId);
           }
         }
 

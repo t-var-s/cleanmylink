@@ -11,12 +11,39 @@ export const maxEntryUrlBytes = 8 * 1024;
 
 const encoder = new TextEncoder();
 
+export async function resolverHistoryId(endpoint) {
+  const url = parseHttpUrl(endpoint);
+  if (!url || !globalThis.crypto?.subtle) {
+    return undefined;
+  }
+
+  // The token is part of the address's identity. Keep only a digest in history.
+  url.hash = "";
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", encoder.encode(url.href));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function toEntry(url, timestamp, meta) {
   return meta ? { url, timestamp, meta: { ...meta } } : { url, timestamp };
+}
+
+export function entriesForResolver(entries, resolverId) {
+  if (!resolverId) {
+    return [];
+  }
+
+  return entries
+    .filter((entry) => entry.resolverId === resolverId && isSyncable(entry))
+    .map(({ url, timestamp, meta }) => toEntry(url, timestamp, meta));
+}
+
+function newestFirst(left, right) {
+  return right.timestamp - left.timestamp ||
+    (left.url < right.url ? -1 : left.url > right.url ? 1 : 0);
 }
 
 // The entries of a request or an answer, as far as they can be used. An
@@ -93,9 +120,29 @@ export function mergeEntries(local, incoming, now, { ttlMs = historyTtlMs, limit
 
   return [...merged.values()]
     .filter((entry) => now - entry.timestamp < ttlMs)
-    .sort((left, right) =>
-      right.timestamp - left.timestamp ||
-      (left.url < right.url ? -1 : left.url > right.url ? 1 : 0))
+    .sort(newestFirst)
+    .slice(0, limit);
+}
+
+export function mergeResolverEntries(local, incoming, resolverId, now, { ttlMs, limit }) {
+  const sameResolver = local.filter((entry) => entry.resolverId === resolverId);
+  const merged = mergeEntries(sameResolver, incoming.filter(isSyncable), now, { ttlMs, limit });
+  const byUrl = new Map(
+    local.filter((entry) => entry.resolverId !== resolverId).map((entry) => [entry.url, entry])
+  );
+
+  // Only entries from the same resolver can share metadata. When two scopes
+  // have the same URL, keep the newer entry intact (the existing one on a tie).
+  for (const entry of merged) {
+    const previous = byUrl.get(entry.url);
+    if (!previous || entry.timestamp > previous.timestamp) {
+      byUrl.set(entry.url, { ...entry, resolverId });
+    }
+  }
+
+  return [...byUrl.values()]
+    .filter((entry) => now - entry.timestamp < ttlMs)
+    .sort(newestFirst)
     .slice(0, limit);
 }
 
@@ -115,6 +162,7 @@ export function entriesEqual(left, right) {
     left.every((entry, index) =>
       entry.url === right[index].url &&
       entry.timestamp === right[index].timestamp &&
+      entry.resolverId === right[index].resolverId &&
       metaEqual(entry.meta, right[index].meta))
   );
 }
