@@ -23,6 +23,18 @@ There is no public resolver. If you want one, you can run your own and it only a
 
 <img width="1419" height="2796" alt="IMG_8910-portrait" src="https://github.com/user-attachments/assets/ddb09926-b256-4149-82cc-f19fc960b1be" />
 
+## Local development
+
+Use Node.js 26 and npm. From the repository root, run:
+
+```sh
+npm ci
+npm run dev
+```
+
+Open [localhost:5173](http://localhost:5173/). Run `npm test` to test and build the frontend.
+
+The optional resolver has its own dependencies. Run `npm ci --prefix resolver` to install them and `npm run test:resolver` to run its tests. See the [resolver README](resolver/README.md#development) for local Worker setup.
 
 ## License
 
