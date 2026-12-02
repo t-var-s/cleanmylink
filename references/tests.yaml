@@ -694,6 +694,7 @@ automated:
       - generated sw.js includes built app shell assets
       - generated sw.js includes the settings page and settings entry
       - generated sw.js does not include unreplaced placeholders
+      - with a fresh precache and no network, a navigation to Netlify's /settings or the original /settings.html loads the precached settings page
 
   - id: build-generates-page-head-metadata
     type: build

@@ -169,10 +169,11 @@ test("development CSP appends the local http origins to connect-src and only the
 
 // Runs dist/sw.js in a sandbox with a fake worker global, so the fetch
 // handler can be called with requests of different origins.
-function loadServiceWorker() {
+function loadServiceWorker({ offline = false } = {}) {
   const origin = "https://cleanmylink.example";
   const listeners = new Map();
   const calls = { match: [], fetch: [], respondWith: [] };
+  const cachedPaths = new Set();
   const self = {
     location: { origin },
     clients: { claim: async () => {} },
@@ -186,11 +187,19 @@ function loadServiceWorker() {
     URL,
     caches: {
       async match(request) {
-        calls.match.push(request.url);
-        return undefined;
+        const url = typeof request === "string" ? request : request.url;
+        calls.match.push(url);
+        return cachedPaths.has(url) ? { url } : undefined;
       },
       async open() {
-        return { addAll: async () => {}, put: async () => {} };
+        return {
+          async addAll(paths) {
+            for (const pathname of paths) {
+              cachedPaths.add(new URL(pathname, origin).href);
+            }
+          },
+          async put() {}
+        };
       },
       async keys() {
         return [];
@@ -198,6 +207,7 @@ function loadServiceWorker() {
     },
     async fetch(request) {
       calls.fetch.push(request.url);
+      if (offline) throw new Error("Offline");
       return { ok: true, clone: () => ({}) };
     }
   };
@@ -207,10 +217,15 @@ function loadServiceWorker() {
   return {
     origin,
     calls,
-    async dispatchFetch({ url, method = "GET" }) {
+    async install() {
+      let installed;
+      listeners.get("install")({ waitUntil: (promise) => { installed = promise; } });
+      await installed;
+    },
+    async dispatchFetch({ url, method = "GET", mode }) {
       let handled = null;
       listeners.get("fetch")({
-        request: { url, method },
+        request: { url, method, mode },
         respondWith(promise) {
           calls.respondWith.push(url);
           handled = promise;
@@ -220,6 +235,18 @@ function loadServiceWorker() {
     }
   };
 }
+
+test("generated service worker serves the Netlify settings navigation from the fresh precache offline", async () => {
+  const worker = loadServiceWorker({ offline: true });
+  await worker.install();
+  const settings = `${worker.origin}/settings.html`;
+  for (const pathname of ["/settings", "/settings.html"]) {
+    const url = new URL(pathname, worker.origin).href;
+    assert.deepEqual(await worker.dispatchFetch({ url, mode: "navigate" }), { url: settings });
+  }
+  assert.deepEqual(worker.calls.fetch, []);
+  await assert.rejects(worker.dispatchFetch({ url: `${worker.origin}/settings?token=test` }), /Offline/);
+});
 
 test("generated service worker returns early for cross-origin requests and never calls respondWith", async () => {
   const worker = loadServiceWorker();

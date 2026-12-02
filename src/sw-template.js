@@ -33,12 +33,18 @@ self.addEventListener("fetch", (event) => {
 
   // A cross-origin request, such as a call to the link resolver, goes
   // straight to the network without waking the cache.
-  if (new URL(event.request.url).origin !== self.location.origin) {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) {
     return;
   }
 
+  // Netlify rewrites the settings link to its extensionless URL.
+  const cacheKey = event.request.mode === "navigate" && url.pathname === "/settings"
+    ? new URL("/settings.html", url).href
+    : event.request;
+
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
+    caches.match(cacheKey).then((cachedResponse) => {
       if (cachedResponse) {
         return cachedResponse;
       }
