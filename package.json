@@ -19,7 +19,7 @@
     "netlify:deploy:prod": "npm run build && npx netlify deploy --prod --dir=dist"
   },
   "devDependencies": {
-    "vite": "^8.0.8"
+    "vite": "^8.3.8"
   },
   "dependencies": {
     "idb": "^8.0.3"
