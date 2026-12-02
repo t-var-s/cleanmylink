@@ -1040,7 +1040,12 @@ body {
     gap: clamp(2rem, 4vw, 4rem);
   }
 
+  /* The stage is one viewport tall and sticks under the shell's padding, so
+     the panel stays centred in the window while a long history scrolls by. */
   .hero-stage {
+    position: sticky;
+    top: 2.25rem;
+    align-self: start;
     display: flex;
     align-items: center;
     justify-content: flex-start;
