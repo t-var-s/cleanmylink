@@ -375,6 +375,20 @@ function pasteOnPage(documentObject, text) {
   return documentObject.dispatchEvent(createPasteEvent({ "text/plain": text }, { target: new FakeElement("BUTTON") }));
 }
 
+function clipboardItem(formats) {
+  return {
+    types: Object.keys(formats),
+    async getType(type) {
+      const value = formats[type];
+      if (value instanceof Error) {
+        throw value;
+      }
+      assert.equal(typeof value, "string");
+      return new Blob([value], { type });
+    }
+  };
+}
+
 function outputText(output) {
   return output.children.map((token) => token.textContent).join("");
 }
@@ -636,6 +650,98 @@ test("app starts clipboard reads from the click before disabling the primary but
 
   assert.equal(readCalls, 1);
   assert.equal(button.disabled, false);
+});
+
+test("tapping reads URL-only clipboard items once and cleans the first listed URI", async (t) => {
+  const { app, navigatorObject, clipboardWrites } = createHarness();
+  await app.init();
+  const button = app.elements.button;
+  const read = deferred();
+  const url = "https://computernewb.com/vncresolver/browse#id/40049231";
+  const readText = t.mock.method(navigatorObject.clipboard, "readText");
+  let disabledAtRead;
+  navigatorObject.clipboard.read = t.mock.fn(() => {
+    disabledAtRead = button.disabled;
+    return read.promise;
+  });
+
+  const tap = button.dispatchEvent({ type: "click" });
+  assert.equal(disabledAtRead, false);
+  assert.equal(button.disabled, true);
+  read.resolve([clipboardItem({
+    "text/uri-list": "# Safari share\r\n\r\nhttps://computernewb.com/vncresolver/browse?utm_source=share#id/40049231\r\nhttps://example.com/other"
+  })]);
+  await tap;
+
+  assert.equal(navigatorObject.clipboard.read.mock.callCount(), 1);
+  assert.equal(readText.mock.callCount(), 0);
+  assert.deepEqual(clipboardWrites, [url]);
+  assert.equal(app.state.historyEntries[0].url, url);
+  assert.equal(button.disabled, false);
+});
+
+test("tapping prefers nonblank plain text across all items before reading a URI list", async () => {
+  const { app, navigatorObject, clipboardWrites } = createHarness();
+  delete navigatorObject.clipboard.readText;
+  navigatorObject.clipboard.read = async () => [
+    clipboardItem({ "text/plain": " \t ", "text/uri-list": new Error("URI list read too soon") }),
+    clipboardItem({ "text/plain": "HELLO   WORLD." })
+  ];
+  await app.init();
+  await app.elements.button.dispatchEvent({ type: "click" });
+
+  assert.deepEqual(clipboardWrites, ["Hello world."]);
+  assert.deepEqual(app.state.historyEntries, []);
+});
+
+test("blank or missing plain text falls back to a later usable URI list", async () => {
+  const { app, navigatorObject, clipboardWrites } = createHarness();
+  navigatorObject.clipboard.read = async () => [
+    clipboardItem({ "text/plain": " \n ", "text/uri-list": "# comment only" }),
+    clipboardItem({
+      "text/plain": new DOMException("Missing representation", "NotFoundError"),
+      "text/uri-list": "https://github.com/QuixiAI/nvdriver"
+    })
+  ];
+  await app.init();
+  await app.elements.button.dispatchEvent({ type: "click" });
+
+  assert.deepEqual(clipboardWrites, ["https://github.com/QuixiAI/nvdriver"]);
+});
+
+test("an empty or unsupported clipboard reports no text without a second read or write", async (t) => {
+  const { app, navigatorObject, clipboardWrites, historyWrites } = createHarness();
+  const readText = t.mock.method(navigatorObject.clipboard, "readText");
+  await app.init();
+  const cases = [
+    [],
+    [clipboardItem({ "text/html": "<b>Rich only</b>" })],
+    [clipboardItem({ "text/plain": "\t", "text/uri-list": "\n# comment" })]
+  ];
+  for (const items of cases) {
+    navigatorObject.clipboard.read = t.mock.fn(async () => items);
+    await app.elements.button.dispatchEvent({ type: "click" });
+    assert.equal(navigatorObject.clipboard.read.mock.callCount(), 1);
+    assert.equal(app.elements.status.textContent, "No text was found in your clipboard.");
+  }
+  assert.equal(readText.mock.callCount(), 0);
+  assert.deepEqual(clipboardWrites, []);
+  assert.deepEqual(historyWrites, []);
+});
+
+test("a denied clipboard read shows the blocked status without retrying readText", async (t) => {
+  const { app, navigatorObject, clipboardWrites } = createHarness();
+  const readText = t.mock.method(navigatorObject.clipboard, "readText");
+  navigatorObject.clipboard.read = async () => {
+    throw new DOMException("Access denied", "NotAllowedError");
+  };
+  await app.init();
+  await app.elements.button.dispatchEvent({ type: "click" });
+
+  assert.equal(app.elements.status.textContent, app.messages.blocked);
+  assert.equal(app.elements.button.disabled, false);
+  assert.equal(readText.mock.callCount(), 0);
+  assert.deepEqual(clipboardWrites, []);
 });
 
 test("app reports unexpected clipboard failures and restores the primary button", async () => {

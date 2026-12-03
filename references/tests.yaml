@@ -418,7 +418,11 @@ automated:
     command: npm test
     covers:
       - unchanged valid URL input still reports "All clear!"
-      - clicking the paste target starts the clipboard read before disabling the control
+      - a tap starts one clipboard read before disabling the control, using read() when available and readText() on browsers that only offer plain-text reads
+      - the first nonblank text/plain value across clipboard items takes priority over any text/uri-list
+      - when plain text is missing or blank, the first nonblank, non-comment URI list line is cleaned, written back, and saved with its fragment intact
+      - empty items, unsupported formats, and blank or comment-only content show the empty status without a clipboard or history write
+      - a denied read shows the blocked status and restores the control without requesting clipboard access again
       - unexpected clipboard failures report the generic failure message
       - the primary button is restored after an unexpected clipboard failure
 
@@ -431,7 +435,7 @@ automated:
       - clicking the target reads the clipboard and the stage moves to "cleaning" with the output shown and the mode still "paste", which the stylesheet uses to hide the target
       - after the animation and the hold the output is hidden, the stage is "idle", the mode is "paste", no timer is pending, and the target has focus again when nothing else took it
       - the target is not focused on load, and focus held by another element is left alone after a clean
-      - when navigator.clipboard.readText is unavailable, the click sets the status "Press Cmd+V or Ctrl+V to paste a link." and nothing else changes
+      - when both navigator.clipboard.read and navigator.clipboard.readText are unavailable, the click sets the status "Press Cmd+V or Ctrl+V to paste a link." and nothing else changes
 
   - id: app-document-paste
     type: unit
@@ -1460,6 +1464,7 @@ gaps:
   - "resolver in production after the first deploy from resolver/ on 2026-11-30: the statuses and CORS headers were checked without the token, and the secret and custom domain are in place. A resolve with the production token was checked straight against the Worker on 2026-12-02, in resolver-rate-limit-deployed, and the same day the author cleaned https://bit.ly/2QglpGx through the production app and it expanded. It got no title, as expected: its destination on bizjournals.com answers automated fetches with 403 and a Cloudflare challenge page, so the expansion stands without meta. Still to check: a title in history from a short link whose destination does not challenge bots."
   - "resolver deploy to workers.dev on a fresh Cloudflare account, the path the resolver README gives a self-hoster, has not been run."
   - "iOS home-screen app: the paste target with a junk link, an unchanged link, plain text, and an empty clipboard, after accepting Update Now. Safari on the same iPhone verified the junk-link path on 2026-10-07 with builds a2607e4 and 21c4660, with the write-back inside the tap and no Copy control"
+  - "iOS Home Screen app: use Safari Share → Copy on a URL with a fragment, tap the paste target, and verify that the cleaned link including its fragment reaches history and the clipboard from one paste gesture."
   - "iOS Safari: the unchanged link, plain text, and empty clipboard cases on the target"
   - "macOS Safari: click the target; Cmd+V with nothing focused; Edit-menu paste and context-menu paste, which have no field now and are expected to do nothing; the Add to Dock app"
   - "Chrome desktop and installed PWA: Cmd+V and the target, including the one-time permission prompt"

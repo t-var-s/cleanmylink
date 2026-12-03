@@ -9,6 +9,12 @@ import { diffSegments } from "./diff.js";
 import { createResolver, normalizeMeta } from "./resolver.js";
 import { entriesEqual, entriesForResolver, mergeResolverEntries, resolverHistoryId } from "./sync.js";
 
+function firstListedUri(text) {
+  return text.split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line && !line.startsWith("#")) || "";
+}
+
 export function createApp({
   documentObject = globalThis.document,
   windowObject = globalThis.window,
@@ -908,7 +914,43 @@ export function createApp({
     },
 
     clipboard: {
-      async cleanLatest(clipboardTextPromise = navigatorObject.clipboard.readText()) {
+      async readInput() {
+        const clipboard = navigatorObject.clipboard;
+        if (typeof clipboard.read !== "function") {
+          return clipboard.readText();
+        }
+
+        const items = await clipboard.read();
+        // A share sheet can supply only a URL. Look for plain text across
+        // the whole selection before using any item's URL representation.
+        for (const type of ["text/plain", "text/uri-list"]) {
+          for (const item of items) {
+            if (!item.types.includes(type)) {
+              continue;
+            }
+
+            let blob;
+            try {
+              blob = await item.getType(type);
+            } catch (error) {
+              if (error?.name === "NotFoundError") {
+                continue;
+              }
+              throw error;
+            }
+
+            const text = await blob.text();
+            const input = type === "text/uri-list" ? firstListedUri(text) : text;
+            if (input.trim()) {
+              return input;
+            }
+          }
+        }
+
+        return "";
+      },
+
+      async cleanLatest(clipboardTextPromise = app.clipboard.readInput()) {
         return app.input.clean(await clipboardTextPromise, { source: "clipboard" });
       },
 
@@ -1339,14 +1381,15 @@ export function createApp({
       },
 
       async pasteFromClipboard() {
-        if (typeof navigatorObject.clipboard?.readText !== "function") {
+        const clipboard = navigatorObject.clipboard;
+        if (typeof clipboard?.read !== "function" && typeof clipboard?.readText !== "function") {
           app.ui.setStatus("pasteHint");
           return null;
         }
 
         return app.input.guard(() => {
           app.ui.setStatus("loading");
-          const clipboardTextPromise = navigatorObject.clipboard.readText();
+          const clipboardTextPromise = app.clipboard.readInput();
           app.ui.setButtonLoading(true);
           return app.clipboard.cleanLatest(clipboardTextPromise);
         });
@@ -1434,11 +1477,7 @@ export function createApp({
       },
 
       readDropText(dataTransfer) {
-        const uri = (dataTransfer.getData("text/uri-list") || "")
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .find((line) => line && !line.startsWith("#"));
-
+        const uri = firstListedUri(dataTransfer.getData("text/uri-list") || "");
         return uri || dataTransfer.getData("text/plain") || "";
       },
 
