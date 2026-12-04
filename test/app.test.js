@@ -38,6 +38,7 @@ class FakeElement {
       }
     };
     this.disabled = false;
+    this.open = false;
     this.focused = false;
     this.hidden = false;
     this.textContent = "";
@@ -2050,6 +2051,307 @@ test("app focuses a link again once after a move took its focus", async () => {
   assert.equal(documentObject.activeElement, link);
 });
 
+function groupParts(item) {
+  const [details] = item.children;
+  const [summary, inner] = details.children;
+  return { details, summary, inner };
+}
+
+// The list as the user reads it: a URL for an item, and for a group its
+// summary, whether it is open, and the URLs inside.
+function describeList(list) {
+  return list.children.map((item) => {
+    if (!item.className.includes("history-group")) {
+      return item.children[0].href;
+    }
+
+    const { details, summary, inner } = groupParts(item);
+    return [summary.textContent, details.open, inner.children.map((member) => member.children[0].href)];
+  });
+}
+
+function titledEntry(url, minutesAgo, title) {
+  return { url, timestamp: Date.now() - minutesAgo * 60_000, meta: { title } };
+}
+
+// A toggle as the browser reports it after the user opens or closes a group.
+async function toggleGroup(item, open) {
+  const { details } = groupParts(item);
+  details.open = open;
+  await details.dispatchEvent({ type: "toggle" });
+}
+
+test("app renders three titled entries of one domain as one group row with items under its summary", async () => {
+  const { app, documentObject } = createHarness({
+    innerWidth: 1280,
+    historyEntries: [
+      titledEntry("https://example.com/a1", 1, "A1"),
+      { url: "https://example.com/plain", timestamp: Date.now() - 2 * 60_000 },
+      titledEntry("https://www.example.com/a2", 3, "A2"),
+      titledEntry("https://other.example/x", 4, "Other"),
+      titledEntry("https://example.com/a3", 5, "A3")
+    ]
+  });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+
+  assert.deepEqual(describeList(list), [
+    ["example.com", false, ["https://example.com/a1", "https://www.example.com/a2", "https://example.com/a3"]],
+    "https://example.com/plain",
+    "https://other.example/x"
+  ]);
+  const [group] = list.children;
+  const { details, summary, inner } = groupParts(group);
+  assert.equal(group.className, "history-item history-group");
+  assert.equal(details.tagName, "DETAILS");
+  assert.equal(summary.tagName, "SUMMARY");
+  assert.equal(summary.className, "history-group-summary");
+  assert.equal(inner.tagName, "UL");
+  assert.equal(inner.className, "history-group-list");
+  for (const item of inner.children) {
+    assert.equal(item.className, "history-item");
+    assert.equal(item.classes.has("has-title"), true);
+    assert.deepEqual(item.children[0].children.map((child) => child.className), ["history-title", "history-meta"]);
+  }
+  assert.deepEqual(
+    inner.children.map((item) => item.children[0].attributes.get("aria-label")),
+    ["A1", "A2", "A3"]
+  );
+  assert.deepEqual(
+    list.children[2].children[0].children.map((child) => child.className),
+    ["history-domain", "history-title", "history-meta"]
+  );
+});
+
+test("app opens the group a cleaned link lands in and marks only that item new", async () => {
+  const { app, documentObject } = createHarness({
+    historyEntries: [
+      titledEntry("https://example.com/a1", 1, "A1"),
+      titledEntry("https://example.com/a2", 2, "A2"),
+      titledEntry("https://other.example/x", 3, "Other"),
+      titledEntry("https://example.com/a3", 4, "A3")
+    ]
+  });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  const group = list.children[1];
+  const { details, inner } = groupParts(group);
+  const oldItem = inner.children[1];
+  assert.equal(details.open, false);
+
+  // Saved again, the link keeps its title and so stays in the group.
+  await pasteOnPage(documentObject, "https://example.com/a2");
+
+  assert.deepEqual(describeList(list), [
+    "https://other.example/x",
+    ["example.com", true, ["https://example.com/a3", "https://example.com/a1", "https://example.com/a2"]]
+  ]);
+  assert.equal(list.children[1], group, "the group moved to the end and is the same element");
+  assert.notEqual(inner.children[2], oldItem);
+  assert.deepEqual(inner.children.map((item) => item.className), ["history-item", "history-item", "history-item is-new"]);
+  assert.equal(group.className, "history-item history-group");
+  assert.deepEqual([...app.state.openDomains], ["example.com"]);
+});
+
+test("app opens a group a late title forms, with no item marked new and the same links inside", async () => {
+  const { app, documentObject } = createHarness({
+    historyEntries: [
+      titledEntry("https://example.com/a1", 1, "A1"),
+      { url: "https://plain.example/p", timestamp: Date.now() - 2 * 60_000 },
+      titledEntry("https://example.com/a2", 3, "A2")
+    ]
+  });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  await pasteOnPage(documentObject, "https://example.com/new?utm_source=x");
+  const links = new Map(list.children.map((item) => [item.children[0].href, item.children[0]]));
+
+  await lateTitle(app, "https://example.com/new", "New");
+
+  assert.deepEqual(describeList(list), [
+    "https://plain.example/p",
+    ["example.com", true, ["https://example.com/a2", "https://example.com/a1", "https://example.com/new"]]
+  ]);
+  const { inner } = groupParts(list.children[1]);
+  assert.deepEqual(inner.children.map((item) => item.className), ["history-item", "history-item", "history-item"]);
+  assert.deepEqual(
+    inner.children.map((item) => item.children[0]),
+    ["https://example.com/a2", "https://example.com/a1", "https://example.com/new"].map((url) => links.get(url))
+  );
+});
+
+test("app keeps a group the user opened open, and the same element, through a merge and a layout change", async () => {
+  const { app, documentObject, windowObject } = createHarness({
+    historyEntries: [
+      titledEntry("https://example.com/a1", 1, "A1"),
+      titledEntry("https://example.com/a2", 2, "A2"),
+      titledEntry("https://example.com/a3", 3, "A3"),
+      titledEntry("https://other.example/x", 4, "Other")
+    ]
+  });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  const group = list.children[1];
+  await toggleGroup(group, true);
+  assert.deepEqual([...app.state.openDomains], ["example.com"]);
+
+  assert.equal(await app.syncing.apply([titledEntry("https://merged.example/m", 2.5, "Merged")], undefined), true);
+  assert.equal(list.children[2], group);
+  assert.equal(groupParts(group).details.open, true);
+
+  windowObject.innerWidth = 1280;
+  app.layout.apply();
+  assert.deepEqual(describeList(list), [
+    ["example.com", true, ["https://example.com/a1", "https://example.com/a2", "https://example.com/a3"]],
+    "https://merged.example/m",
+    "https://other.example/x"
+  ]);
+  assert.equal(list.children[0], group);
+});
+
+test("app keeps a group the user closed closed through the next render", async () => {
+  const { app, documentObject } = createHarness({
+    historyEntries: [
+      titledEntry("https://example.com/a1", 1, "A1"),
+      titledEntry("https://example.com/a2", 2, "A2"),
+      titledEntry("https://example.com/a3", 3, "A3")
+    ]
+  });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  await pasteOnPage(documentObject, "https://example.com/a3");
+  const group = list.children[0];
+  assert.equal(groupParts(group).details.open, true);
+
+  await toggleGroup(group, false);
+  assert.deepEqual([...app.state.openDomains], []);
+
+  await pasteOnPage(documentObject, "https://other.example/x");
+  assert.deepEqual(describeList(list), [
+    ["example.com", false, ["https://example.com/a2", "https://example.com/a1", "https://example.com/a3"]],
+    "https://other.example/x"
+  ]);
+  assert.equal(list.children[0], group);
+});
+
+test("app renders a group a sync merge forms closed", async () => {
+  const { app, documentObject } = createHarness({
+    historyEntries: [
+      titledEntry("https://example.com/a1", 1, "A1"),
+      titledEntry("https://example.com/a2", 2, "A2")
+    ]
+  });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  assert.equal(await app.syncing.apply([titledEntry("https://example.com/a3", 3, "A3")], undefined), true);
+
+  assert.deepEqual(describeList(list), [
+    ["example.com", false, ["https://example.com/a3", "https://example.com/a2", "https://example.com/a1"]]
+  ]);
+  assert.deepEqual([...app.state.openDomains], []);
+});
+
+test("app gives a group's two remaining items back to the list on expiry, and forms it again closed", async () => {
+  const now = Date.now();
+  const { app, documentObject } = createHarness({
+    innerWidth: 1280,
+    historyEntries: [
+      titledEntry("https://example.com/a1", 1, "A1"),
+      titledEntry("https://example.com/a2", 2, "A2"),
+      titledEntry("https://example.com/a3", 3, "A3")
+    ]
+  });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  const group = list.children[0];
+  const [item1, item2] = groupParts(group).inner.children;
+  await toggleGroup(group, true);
+
+  app.state.historyEntries[2].timestamp = now - app.config.historyTtlMs;
+  assert.equal(await app.syncing.apply([], undefined), true);
+
+  assert.deepEqual(list.children, [item1, item2]);
+  assert.deepEqual(
+    item1.children[0].children.map((child) => [child.className, child.textContent]),
+    [["history-domain", "example.com"], ["history-title", "A1"], ["history-meta", "Saved 1 min ago"]]
+  );
+  assert.deepEqual([...app.state.openDomains], [], "a group that is gone is forgotten");
+
+  assert.equal(await app.syncing.apply([titledEntry("https://example.com/a4", 4, "A4")], undefined), true);
+  assert.deepEqual(describeList(list), [
+    ["example.com", false, ["https://example.com/a1", "https://example.com/a2", "https://example.com/a4"]]
+  ]);
+  assert.notEqual(list.children[0], group, "a group that formed again is a new element");
+});
+
+test("app shares only the URL of an item inside a group, and leaves it a safe link without sharing", async () => {
+  const historyEntries = [
+    titledEntry("https://example.com/a1", 1, "A1"),
+    titledEntry("https://example.com/a2", 2, "A2"),
+    titledEntry("https://example.com/a3", 3, "A3")
+  ];
+  const shareCalls = [];
+  const sharing = createHarness({
+    historyEntries,
+    navigatorOverrides: {
+      async share(data) {
+        shareCalls.push(data);
+      }
+    }
+  });
+  const plain = createHarness({ historyEntries });
+
+  for (const { app } of [sharing, plain]) {
+    await app.init();
+  }
+
+  const shared = groupParts(sharing.documentObject.querySelector("#history-list").children[0]).inner.children[0].children[0];
+  let prevented = false;
+  await shared.dispatchEvent({ type: "click", preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(shareCalls, [{ url: "https://example.com/a3" }]);
+
+  const link = groupParts(plain.documentObject.querySelector("#history-list").children[0]).inner.children[0].children[0];
+  prevented = false;
+  await link.dispatchEvent({ type: "click", preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+  assert.equal(link.href, "https://example.com/a3");
+  assert.equal(link.target, "_blank");
+  assert.equal(link.rel, "noopener noreferrer");
+});
+
+test("app reverses the rows and the entries inside a group on mobile", async () => {
+  const historyEntries = [
+    titledEntry("https://a.example/1", 1, "A1"),
+    { url: "https://plain.example/p", timestamp: Date.now() - 2 * 60_000 },
+    titledEntry("https://a.example/2", 3, "A2"),
+    titledEntry("https://solo.example/s", 4, "Solo"),
+    titledEntry("https://a.example/3", 5, "A3")
+  ];
+  const mobile = createHarness({ historyEntries, innerWidth: 390 });
+  const desktop = createHarness({ historyEntries, innerWidth: 1280 });
+  await mobile.app.init();
+  await desktop.app.init();
+
+  assert.deepEqual(describeList(mobile.documentObject.querySelector("#history-list")), [
+    "https://solo.example/s",
+    "https://plain.example/p",
+    ["a.example", false, ["https://a.example/3", "https://a.example/2", "https://a.example/1"]]
+  ]);
+  assert.deepEqual(describeList(desktop.documentObject.querySelector("#history-list")), [
+    ["a.example", false, ["https://a.example/1", "https://a.example/2", "https://a.example/3"]],
+    "https://plain.example/p",
+    "https://solo.example/s"
+  ]);
+});
+
 test("app loads history entries with and without meta and re-validates every meta field", async () => {
   const now = Date.now();
   const plainEntry = { url: "https://example.com/plain", timestamp: now - 1000 };
@@ -2979,13 +3281,14 @@ test("app syncs history scoped to the current address after refreshing the manif
   const now = Date.now();
   const resolverId = await resolverHistoryId(resolverEndpoint);
   const otherId = await resolverHistoryId(resolverEndpoint.replace("token=abc", "token=other"));
-  const local = { url: "https://example.com/local", timestamp: now - 60_000, meta: { title: "Local" } };
+  // Titled entries on distinct domains, so the list shows no group.
+  const local = { url: "https://local.example.com/local", timestamp: now - 60_000, meta: { title: "Local" } };
   const both = { url: "https://example.com/both", timestamp: now - 120_000 };
   const fragment = { url: "https://example.com/docs#install", timestamp: now - 180_000, resolverId };
   const credentials = { url: "https://user:pass@example.com/private", timestamp: now - 240_000, resolverId };
   const legacy = { url: "https://example.com/legacy", timestamp: now - 300_000 };
   const other = { url: "https://example.com/other", timestamp: now - 360_000, resolverId: otherId };
-  const remote = { url: "https://example.com/remote", timestamp: now - 90_000, meta: { title: "From the phone" } };
+  const remote = { url: "https://remote.example.com/remote", timestamp: now - 90_000, meta: { title: "From the phone" } };
   const harness = createSyncHarness({ historyEntries: [
     { ...local, resolverId }, { ...both, resolverId }, fragment, credentials, legacy, other
   ] });

@@ -7,7 +7,7 @@ import {
 } from "./settings-storage.js";
 import { diffSegments } from "./diff.js";
 import { createHistoryList } from "./history-list.js";
-import { domainOf } from "./history-view.js";
+import { buildHistoryView, domainOf } from "./history-view.js";
 import { createResolver, normalizeMeta } from "./resolver.js";
 import { entriesEqual, entriesForResolver, mergeResolverEntries, resolverHistoryId } from "./sync.js";
 
@@ -106,6 +106,9 @@ export function createApp({
       isReloadingForUpdate: false,
       historyEntries: [],
       historyRendered: false,
+      // The domains of the history groups that are open. In memory only, and
+      // pruned on every render to the groups there are.
+      openDomains: new Set(),
       heightAnimations: new Map(),
       enabledTransforms: sharedTransforms.defaultEnabledTransforms,
       resolverSettings: getDefaultResolverSettings(),
@@ -141,7 +144,8 @@ export function createApp({
       list: documentObject.querySelector("#history-list"),
       relativeTime: (timestamp) => app.history.relativeTime(timestamp),
       canShare: (entry) => app.sharing.canShareEntry(entry),
-      onShare: (entry) => app.sharing.shareFromHistory(entry)
+      onShare: (entry) => app.sharing.shareFromHistory(entry),
+      onToggle: (domain, open, element) => app.ui.onGroupToggle(domain, open, element)
     }),
 
     resolving: {
@@ -303,7 +307,7 @@ export function createApp({
 
         const attached = await app.history.attachMeta(url, answer.meta, resolverId);
         if (attached) {
-          app.ui.renderHistory();
+          app.ui.renderHistory({ openUrl: url });
           app.syncing.push(url);
         }
 
@@ -818,13 +822,11 @@ export function createApp({
         }
       },
 
-      getOrderedEntries(entries) {
-        return app.layout.isMobile() ? entries.slice().reverse() : entries;
-      },
-
       // The first render fades the whole list in. After a clean only the new
-      // entry animates, and the list module keeps the rest as they are.
-      renderHistory({ newUrl = null } = {}) {
+      // entry animates, and the list module keeps the rest as they are. The
+      // group of the link just cleaned, or of the one whose late title came
+      // in, opens; a group that exists no longer is forgotten.
+      renderHistory({ newUrl = null, openUrl = null } = {}) {
         const entries = app.state.historyEntries;
         const isFirstRender = !app.state.historyRendered;
 
@@ -836,12 +838,31 @@ export function createApp({
         app.elements.historyEmpty.hidden = entries.length > 0;
         app.elements.historyEmpty.removeAttribute("aria-busy");
 
-        const rows = app.ui.getOrderedEntries(entries).map((entry) => entry.meta?.title
-          ? { kind: "entry", entry, domain: domainOf(entry.url) }
-          : { kind: "entry", entry });
+        const opening = entries.find((entry) => entry.url === (newUrl ?? openUrl));
+        if (opening?.meta?.title) {
+          app.state.openDomains.add(domainOf(opening.url));
+        }
+
+        const rows = buildHistoryView(entries, {
+          openDomains: app.state.openDomains,
+          reverse: app.layout.isMobile()
+        });
+        app.state.openDomains = app.state.openDomains.intersection(
+          new Set(rows.filter((row) => row.kind === "group").map((row) => row.domain))
+        );
         app.historyList.render(rows, { arrival: newUrl });
 
         app.ui.syncHistoryScroll();
+      },
+
+      // Called by the list module from a group's toggle, whether a user or a
+      // render opened or closed it.
+      onGroupToggle(domain, open) {
+        if (open) {
+          app.state.openDomains.add(domain);
+        } else {
+          app.state.openDomains.delete(domain);
+        }
       },
 
       syncHistoryScroll() {
