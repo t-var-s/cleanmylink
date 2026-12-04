@@ -480,6 +480,7 @@ automated:
       - the first history render marks the list is-entering and no item is-new
       - after a clean the list is no longer is-entering and only the entry for the cleaned URL carries is-new
       - a re-render for a layout change carries neither class
+      - a late title after a clean leaves is-new on the cleaned item, which is the same object; a second clean moves is-new to its own item, and a layout change takes it away
 
   - id: app-stage-animation
     type: unit
@@ -526,6 +527,53 @@ automated:
     covers:
       - desktop history renders newest entries first
       - mobile history renders older entries above newer entries so the newest is closest to the action area
+      - on mobile the rows and the entries inside a group are reversed, and on desktop both are newest first
+      - a late title and a sync merge leave the section's scrollTop alone when the mobile list is not at its bottom, and pin it when it is, two pixels short counting as the bottom
+      - a clean and a layout change pin the list wherever it was, to the bottom on mobile and the top on desktop
+      - a group opened by hand on mobile is scrolled into view with block nearest, or block start when it is taller than the section; one opened by a clean is not, and neither is one opened on desktop
+
+  - id: history-view-grouping
+    type: unit
+    file: test/history-view.test.js
+    command: npm test
+    covers:
+      - GROUP_MIN is 3; two titled entries of a domain stay single and three form one group row
+      - entries without a title stay single rows with no domain, and three of them on one domain form no group
+      - a domain with two titled entries and one untitled forms no group
+      - a group sits at its newest entry's position among single rows and other groups
+      - entries inside a group are newest first and are the entry objects themselves
+      - reverse turns the rows and the entries inside each group around
+      - open follows openDomains, and the set is not changed
+      - domainOf drops one leading www., keeps other subdomains apart, lower-cases the host, drops the port, and gives back what is not a URL
+      - every entry list and option object is passed deeply frozen, so a write would throw
+      - test:unit fails below 100% of lines or branches of src/history-*.js under node --experimental-test-coverage
+
+  - id: app-history-kept-elements
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - after a late title the item and its link are the same objects, the link's children are the domain, the title, and the saved line, and focus that stayed put is not touched
+      - after a merge that adds an entry, every item that was there is the same object and nothing is marked new
+      - a clean of a URL already in the list gives it a new item marked is-new, and the old element leaves the list
+      - an entry that expires in a merge takes its element out, the others stay the same objects, and a focused link that left the list is not focused again
+      - a link that loses focus to a move in a layout change is focused once again with preventScroll; the test's insertBefore moves focus to body, as a browser does
+      - has-title survives a write of className that takes is-new away
+
+  - id: app-history-groups
+    type: unit
+    file: test/app.test.js
+    command: npm test
+    covers:
+      - three titled entries of one domain render one li.history-item.history-group with a details, a summary.history-group-summary holding the domain, and a ul.history-group-list of items with the title and the saved line and no domain line
+      - a clean whose entry lands in a group renders the group open, as the same element, and marks only that item is-new
+      - a late title that forms a group renders it open, with no item marked is-new, and the three links are the same objects that were in the list
+      - a group the user opened is still open, and the same element, after a re-render for a sync merge and for a layout change
+      - a group the user closed stays closed after the next clean
+      - a sync merge that forms a group renders it closed
+      - a group that loses a member to expiry gives its two remaining items back to the list with their domain lines, forgets its open state, and is a new closed element when a third title forms it again
+      - an item inside a group shares only its URL, and is a safe external link when sharing is unavailable
+      - a fixture with three titled entries on one domain now renders a group, so the sync test's titled entries are on distinct domains
 
   - id: app-history-share-actions
     type: unit
@@ -612,7 +660,8 @@ automated:
     command: npm test
     covers:
       - an unlisted host writes the offline result at once, sets only "All clear!", and starts a resolve for the offline-cleaned URL, not the pasted one
-      - the late answer attaches its meta to the entry under that URL, re-renders the list with the order kept and no is-new, writes history through once more, and leaves the clipboard alone
+      - the late answer attaches its meta to the entry under that URL, re-renders the list in place with the order kept and the cleaned item still the same object marked is-new, writes history through once more, and leaves the clipboard alone
+      - an answer that arrives while the entry is being written still attaches its title, because the late attach follows whenever the entry was saved without meta
       - an answer for an entry that was pruned is dropped without a write
       - a new clean of the same offline URL aborts the pending resolve's signal and keeps one pending request
       - a pagehide event aborts every pending resolve, and the aborted request attaches nothing
@@ -634,14 +683,14 @@ automated:
       - entries without an association or with a different address stay visible locally and are excluded from both kinds of push
       - the client leaves its resolver ID out of the request and assigns the responding address's ID to incoming entries
       - switching tokens on the same host creates a new association, and re-cleaning the same URL under it sends only the new entry and its own metadata
-      - the answer is merged and not replaced, so local-only entries stay, a remote entry and a late title arrive, the list is written once and re-rendered with nothing marked new, and no status changes
+      - the answer is merged and not replaced, so local-only entries stay, a remote entry and a late title arrive, the list is written once and re-rendered with no item newly marked, and no status changes
       - an answer that changes nothing writes nothing and does not re-render; 403, 429, 502, a body without entries, and a thrown fetch all leave the history, the status, and the error log alone
       - focus, visibilitychange to visible, and online each start a full sync, and going hidden starts none
       - a change notification aborts old resolver requests and starts sync with the saved address; a late response from the old address leaves history alone
       - focus reloads the saved settings and skips sync after the resolver has been removed in another tab
       - one full sync runs at a time; requests during one make no second request when the local list did not change meanwhile, and exactly one more, with the link saved meanwhile in it, when it did
       - a clean pushes the one entry it saved, with keepalive true and a body under 64 KB, after the clipboard, the status, the history write, and the render are done, without waiting for any answer
-      - the push's answer merges a link from another device in place, and a late title makes a second push with the same timestamp and the title
+      - the push's answer merges a link from another device in place, marked history-item, while the cleaned item stays the same object marked is-new; a late title makes a second push with the same timestamp and the title
       - the answer to the first push arriving after the title does not remove the title
       - a link with a fragment or with credentials is saved locally and never pushed, plain text is not pushed, and push returns null for them and for a url that is not saved
       - an untrusted answer is normalised, its bad and expired entries dropped, and the list capped at the newest 100
@@ -1021,6 +1070,53 @@ manual_verified:
       - the history scrolls with the page beside it
       - with a history shorter than the window the page does not scroll and both the panel and the history are centred
       - the mobile layout is unchanged, with the hero stage in normal flow
+
+  - id: browser-history-groups
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-12-04
+    build: 444016e
+    device: headless Chromium 158.0.8127.89 at 390x844 and 1440x800, http://127.0.0.1:5173, fake resolver with npm run resolver; Safari on an iPhone and Firefox wait for the author after deployment
+    setup:
+      - start the app with npm run dev and the fake resolver with npm run resolver
+      - save http://localhost:8787/?token=dev on the settings page and grant clipboard-read and clipboard-write
+      - clean links by dispatching a document paste
+    steps:
+      - among links of other domains, clean three links of one domain
+      - close the group by clicking its summary, then clean a link of another domain
+      - at 390x844, lengthen the list, scroll so the closed summary sits just above the panel, and click it
+      - focus the link before the summary, press Tab, Enter, Space, and Tab; repeat with the group closed
+    expected:
+      - at the third title the three items become one open group, with its newest item and its summary in view
+      - the closed group stays closed and moves one place
+      - the opened group's items are all in view and none is behind the panel
+      - Tab reaches the summary with a visible focus ring, Enter and Space toggle it, and Tab then reaches the first link inside, or skips the group's links while it is closed
+    observed: as expected on both layouts. The item that moved into the group was not marked is-new. The last item of the group opened by hand ended at the panel's top edge, 639 px, so scroll-margin-bottom was not needed
+
+  - id: browser-history-in-place-updates
+    type: browser
+    tool: playwright-cli
+    verified_on: 2026-12-04
+    build: 444016e
+    device: headless Chromium 158.0.8127.89 at 390x844 and 1440x800, http://127.0.0.1:5173 and npm run serve on http://127.0.0.1:4173, fake resolver with --delay 150, --delay 2000, and --history; Safari on an iPhone and Firefox wait for the author after deployment
+    setup:
+      - start the app with npm run dev and the fake resolver with the flag each step names
+      - save http://localhost:8787/?token=dev on the settings page and grant clipboard-read and clipboard-write
+    steps:
+      - with --delay 150, clean a link and read getAnimations()[0].currentTime on its item every frame, before and after the title
+      - with --delay 2000, clean a link and Tab to an older link before the title arrives
+      - with --delay 2000, clean a third link of a domain and move focus onto one of the other two before the title arrives
+      - focus a summary and resize from 390 to 1440 wide and back, with the group closed and then open
+      - with --history and a second browser on the same address, scroll the mobile list up, open a group by hand, clean a link in the other browser, and dispatch focus in the first
+      - under npm run serve, with a history seeded in IndexedDB, open and close a group, clean a link into it, and change the layout, listening for securitypolicyviolation
+    expected:
+      - the same arrival animation runs through the title to its end at 320 ms without restarting
+      - document.activeElement is the same link after the title
+      - after the group forms, focus is on that link inside the open group
+      - focus stays on the same summary and the group keeps its state
+      - after the merge the list's scrollTop and the open group, the same element, are as they were
+      - the production policy reports no violation and the console shows no error
+    observed: as expected. The animation read 100 and 183 ms on either side of the title on mobile and 133 and 150 ms on desktop, and ended at 320 ms. The link that moved into a group fired focusout and then focusin, so the move took focus and rule 7 of history-list.js put it back. After the merge the mobile list kept scrollTop 60. The production check seeded IndexedDB because the production connect-src does not reach the local resolver
 
   - id: browser-safe-history-links
     type: browser
@@ -1456,6 +1552,9 @@ known_failures:
     status: historical. a2607e4 removed the text field, the visual viewport code, and the keyboard with it, so the condition cannot occur. Kept as the record of why the app never opens the on-screen keyboard
 
 gaps:
+  - "focus on a link that a sync merge moves into a group that forms closed falls to body, because the inside of a closed details takes no focus and rule 7 of history-list.js cannot put it back. Seen in headless Chromium on 2026-12-04 with two browsers on one address; no fix chosen, see Limits in plans/frontend_history_groups.md"
+  - "history groups in Safari on an iPhone and in Firefox, by the author after deployment: focus kept on a link that moves, the arrival animation kept through a late title, and the tap target of the summary. If Safari does not put focus back after a move, that goes into Limits in plans/frontend_history_groups.md"
+  - "find in page for a title inside a closed group, in any browser, by the author after deployment: where the browser opens the group to show the match, the group is still open after the next clean, because the toggle reached openDomains"
   - "the two tokens and the history on the author's deployment: the author deployed the Worker on 2026-12-02, and from outside without a token the new method rules, the CORS headers, and the surviving RESOLVER_TOKEN were confirmed. Still to check with the production token: the manifest lists history, which shows the v1 migration applied on the custom domain, a case the spike did not cover; then, once the frontend is deployed too, a link cleaned on the phone shows on a desktop browser with its title, and a shared address, once RESOLVER_SHARED_TOKEN is set, resolves and does not sync. The first call to the object after the deploy that creates it threw once in the spike; the app's next sync covers it"
   - "the resolver's HistoryStore Durable Object class is not run by the resolver's tests: @cloudflare/vitest-pool-workers 0.23.0 requires Vitest 4 and the resolver is on Vitest 5.1.0. The tests use a store in memory built on the same mergeHistory(); the class itself is covered by resolver-history-dev only"
   - "the keepalive push on iOS when the app is left at once after a clean, in Safari and from the home screen: whether the request leaves the phone in the background, or the link only reaches the store at the next full sync"
