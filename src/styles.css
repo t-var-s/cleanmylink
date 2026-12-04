@@ -667,6 +667,17 @@ body {
   cursor: pointer;
 }
 
+/* The marker takes the accent of the card's left edge. Safari before 18.4
+   draws it as ::-webkit-details-marker, in a rule of its own so a browser
+   that does not know that name keeps the first. */
+.history-group-summary::marker {
+  color: var(--accent);
+}
+
+.history-group-summary::-webkit-details-marker {
+  color: var(--accent);
+}
+
 
 .history-meta {
   display: block;
