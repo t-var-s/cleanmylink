@@ -15,7 +15,9 @@ The plan was made actionable later the same day, and the question of `frontend_f
 - The oldest browser the app is written for is modern Safari, decided on 2026-12-04. The plan takes that as Safari 17.4, of March 2024, which is the release its newest method needs
 - The list is no longer emptied and rebuilt. Elements are kept between renders and changed in place, by a module that is the only code touching the list's children. The reasons are under The list module
 - Both new modules are plain JavaScript, and the two shapes a row can have are described in a comment above `buildHistoryView()`. No type annotations are added: nothing in `npm test` would check them, so they would be comments that can go stale. Whether the modules become TypeScript stays with `frontend_framework.md`, and would be a rename
-- `specifications.md` lags behind this plan. The sentences that will change are listed under Documents
+- `specifications.md` has the feature: the author added its sentence under History behavior on 2026-12-04
+- The work is done on `main`, one step after the other, with no branch
+- Safari and Firefox are checked by the author, by hand, after deployment. The build does not wait for them
 
 ## What it is for
 
@@ -164,7 +166,7 @@ The doubles in `test/app.test.js` keep `className` and `classList` apart, and ex
 
 ## Steps
 
-Each step ends with `npm test` passing and is one commit. Before the first: 174 unit tests pass, and the main page loads 28.11 kB and 19.15 kB of JavaScript, 8.96 kB and 6.86 kB gzipped.
+Each step ends with `npm test` passing and is one commit on `main`, in this order. Nothing is pushed or deployed by the build. Before the first: 174 unit tests pass, and the main page loads 28.11 kB and 19.15 kB of JavaScript, 8.96 kB and 6.86 kB gzipped.
 
 1. **The view module.** `src/history-view.js` with `GROUP_MIN`, `domainOf()`, and `buildHistoryView()`. `src/app.js` imports `domainOf` for the one line that uses it, and `history.domainOf()` is deleted. `test/history-view.test.js` is added to `test:unit` in `package.json`:
    - two titled entries of a domain stay single; three form a group
@@ -204,8 +206,8 @@ Each step ends with `npm test` passing and is one commit. Before the first: 174 
    - a late title and a sync merge leave `scrollTop` alone when the mobile list is not at its bottom, and pin it when it is
    - a clean and a layout change pin it wherever it was
    - a group opened by hand on mobile is scrolled into view, and one opened by a clean is not
-6. **The browser.** The checks under Verification. Whatever they change in `src/` comes back through `npm test`
-7. **Documents and measurements.** `implementations.md` and `tests.yaml` as under Documents, and the table under Limits filled in
+6. **The browser.** The checks under Verification that playwright-cli can run, in Chromium. Whatever they change in `src/` comes back through `npm test`
+7. **Documents and measurements.** `implementations.md` and `tests.yaml` as under Documents, and the table under Limits filled in, with the cells that wait for Safari and Firefox marked as waiting
 
 ## Verification
 
@@ -221,8 +223,8 @@ Each step ends with `npm test` passing and is one commit. Before the first: 174 
   - focus a summary and resize from 390 to 1440 wide: focus is still on it and the group has kept its state
   - with `npm run resolver -- --history` and a second browser context on the same address, scroll the mobile list up, open a group, and clean a link in the other context: after the merge the scroll position and the open group are as they were
   - the production policy under `npm run serve` reports no Content Security Policy violation
-- By hand in Safari on an iPhone and in Firefox, which playwright-cli has no browser for on this machine: the focus and animation checks above, and the tap target of the summary. If Safari does not put focus back after a move, that goes into Limits as it is found
-- By hand in any browser: find in page for a title inside a closed group. Where the browser opens the group to show the match, the group is still open after the next clean, because the `toggle` reached `openDomains`
+- After deployment, by the author, by hand, in Safari on an iPhone and in Firefox, which playwright-cli has no browser for on this machine: the focus and animation checks above, and the tap target of the summary. If Safari does not put focus back after a move, that goes into Limits as it is found
+- After deployment, by the author, in any browser: find in page for a title inside a closed group. Where the browser opens the group to show the match, the group is still open after the next clean, because the `toggle` reached `openDomains`
 
 ## Limits
 
@@ -247,16 +249,16 @@ Any of these is a limit, and reopens `frontend_framework.md`, where a rendering 
 - `history-list.js` goes well past twice the prototype's 159 lines, or a second list needs the same code
 - More than two defects in order or identity turn up in step 6, or one turns up that the doubles could not have caught and a DOM implementation would have
 - A kind of state held in the DOM turns up that rule 7 does not cover and that needs its own rule, such as a text selection or a field inside an item
-- Safari or Firefox lose focus or an animation where Chromium does not, and the fix is particular to one browser
+- Safari or Firefox lose focus or an animation where Chromium does not, and the fix is particular to one browser. This one is judged after deployment
 - The doubles become the work: a feature needs more lines added to `FakeElement` than to `src/`, or a defect reaches the browser that a real DOM in the tests would have caught. That is a limit of the test doubles before it is one of plain JavaScript, and the first answer to it is a DOM for the tests, which is an installed package and so a question for the author
 
 None of them is met while every cell of the survival row reads kept, the module stays near its size, and the tests still run on the doubles with no build step. If one is met, the refactor starts from `createHistoryList()`: whatever replaces the module takes the same rows and gives back the same two callbacks, and `history-view.js` and the rest of `app.js` do not change.
 
 ## Documents
 
-- `specifications.md`, the author's to change. Under History behavior, after the sentence on titles, something like: `Three or more entries with a title and the same domain are shown as one group: a row with the domain that opens to show the titles. A group sits where its newest entry would sit, and opens by itself when a link just cleaned is in it.` The ordering rules gain that a group is ordered by its newest entry, and that mobile reverses the entries inside a group as well. If step 5 stays, the mobile rule gains that a title or a link arriving from elsewhere does not move a list the person has scrolled
+- `specifications.md` is the author's, and already says: `Three or more entries with a resolved title and the same domain are shown as one group: a row with the domain that opens to show the titles. A group sits where its newest entry would sit, and opens by itself when a link just cleaned comes in.` The build does not touch the file. Two things the plan does are finer than that sentence and are recorded in `implementations.md` only: on mobile the entries inside a group are reversed like the list, and with step 5 a title or a link arriving from elsewhere does not move a list the person has scrolled
 - `implementations.md`: a sentence under Current architecture names the oldest browser, which nothing states today; the file map gains the two modules and the view's test; the paragraph on `ui.renderHistory({ newUrl })` under Height easing and the Rendering and safety list describe the rows, the list module with its seven rules, `state.openDomains`, and the opening rule; Responsive behavior gains `keepScroll` and the scroll after a toggle; Validation status and gaps gains the coverage thresholds on the two modules and what was left to check by hand
-- `tests.yaml`: a `history-view-grouping` entry for the module; an `app-history-kept-elements` entry for step 2; an `app-history-groups` entry for step 3; `app-history-entrance` gains that a late title leaves `is-new` in place, and the two `covers` lines that say a late answer re-renders with no `is-new` and that a merge re-renders with nothing marked new are reworded to match the two changed assertions of step 2; `app-history-responsive-ordering` gains the order inside a group and the scroll of step 5; a `browser-history-groups` entry for the first four browser checks and a `browser-history-in-place-updates` entry for the rest, each with its device line
+- `tests.yaml`: a `history-view-grouping` entry for the module; an `app-history-kept-elements` entry for step 2; an `app-history-groups` entry for step 3; `app-history-entrance` gains that a late title leaves `is-new` in place, and the two `covers` lines that say a late answer re-renders with no `is-new` and that a merge re-renders with nothing marked new are reworded to match the two changed assertions of step 2; `app-history-responsive-ordering` gains the order inside a group and the scroll of step 5; a `browser-history-groups` entry for the first four browser checks and a `browser-history-in-place-updates` entry for the rest, each with its device line, which is headless Chromium until the author's checks after deployment add to it
 
 ## Left to the author
 
