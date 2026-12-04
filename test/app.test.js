@@ -1960,8 +1960,6 @@ test("app renders a title with only the domain above it and the URL alone withou
       ["history-meta", "Saved 1 min ago"]
     ]
   );
-  assert.equal(app.history.domainOf("https://en.wikipedia.org/wiki/URL"), "en.wikipedia.org");
-  assert.equal(app.history.domainOf("https://WWW.Example.com:8080/x"), "example.com");
 
   assert.equal(plainItem.classes.has("has-title"), false);
   assert.equal(plainLink.attributes.has("aria-label"), false);

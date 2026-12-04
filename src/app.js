@@ -6,6 +6,7 @@ import {
   openResolverSettingsChannel
 } from "./settings-storage.js";
 import { diffSegments } from "./diff.js";
+import { domainOf } from "./history-view.js";
 import { createResolver, normalizeMeta } from "./resolver.js";
 import { entriesEqual, entriesForResolver, mergeResolverEntries, resolverHistoryId } from "./sync.js";
 
@@ -456,15 +457,6 @@ export function createApp({
     },
 
     history: {
-      // The hostname shown above a title, without a leading "www.".
-      domainOf(url) {
-        try {
-          return new URL(url).hostname.replace(/^www\./, "");
-        } catch {
-          return url;
-        }
-      },
-
       async load() {
         try {
           const rawEntries = await app.storage.readHistoryEntries();
@@ -863,7 +855,7 @@ export function createApp({
 
             const domainText = documentObject.createElement("span");
             domainText.className = "history-domain";
-            domainText.textContent = app.history.domainOf(entry.url);
+            domainText.textContent = domainOf(entry.url);
 
             const titleText = documentObject.createElement("span");
             titleText.className = "history-title";
