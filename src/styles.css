@@ -578,6 +578,35 @@ body {
   display: flex;
 }
 
+/* A group of links from one domain is a block that holds its own list: the
+   summary names the domain, and the items read as belonging to it. */
+.history-group {
+  display: block;
+}
+
+.history-group-summary {
+  padding: 0.85rem 0.9rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.history-group-summary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus);
+}
+
+.history-group-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.6rem 0 0 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
 .history-list.is-entering .history-item {
   animation: fade-in 180ms ease;
 }
@@ -1099,8 +1128,13 @@ body {
     justify-content: flex-end;
   }
 
-  .history-link {
+  .history-link,
+  .history-group details {
     width: min(100%, 22rem);
+  }
+
+  .history-group details {
+    margin-left: auto;
   }
 
   .history-empty {
