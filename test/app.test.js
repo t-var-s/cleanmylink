@@ -3069,6 +3069,39 @@ test("app writes an unlisted host at once, sends the offline URL, and attaches t
   assert.deepEqual(errors, []);
 });
 
+test("app attaches a title that arrives while the clean's history entry is being written", async () => {
+  const harness = createResolverHarness({ clipboard: "text" });
+  const { app, documentObject, resolver, storage, errors } = harness;
+  const list = documentObject.querySelector("#history-list");
+
+  await initWithManifest(harness);
+  // The answer lands during the write of the entry saved without it.
+  const writeHistoryEntries = storage.writeHistoryEntries;
+  let answered = false;
+  storage.writeHistoryEntries = async (entries) => {
+    if (!answered) {
+      answered = true;
+      resolver.calls[0].answer(200, {
+        version: 1,
+        url: "https://www.example.com/article",
+        expanded: false,
+        meta: { title: "An article about links" }
+      });
+      await flush();
+    }
+    return writeHistoryEntries(entries);
+  };
+
+  await pasteOnPage(documentObject, "https://www.example.com/article?utm_source=x");
+  await flush();
+
+  assert.equal(answered, true);
+  assert.deepEqual(app.state.historyEntries[0].meta, { title: "An article about links" });
+  assert.deepEqual(harness.historyWrites.at(-1)[0].meta, { title: "An article about links" });
+  assert.equal(list.children[0].children[0].children[1].textContent, "An article about links");
+  assert.deepEqual(errors, []);
+});
+
 test("app drops a background answer for a pruned entry and aborts the pending resolve on a re-clean or page hide", async () => {
   const harness = createResolverHarness({ clipboard: "text" });
   const { app, documentObject, windowObject, resolver, clock, errors } = harness;

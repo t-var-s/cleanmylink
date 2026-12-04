@@ -1330,14 +1330,16 @@ export function createApp({
 
         if (cleaning.isUrl) {
           // An answer that already arrived saves its meta with the entry; a
-          // later one attaches to the entry under the clipboard outcome.
+          // later one attaches to the entry under the clipboard outcome. That
+          // includes an answer that lands while the entry is being written,
+          // which is why the test is the meta saved and not the request.
           const meta = request?.settled ? request.answer?.meta ?? null : null;
           await app.history.save(cleaning.output, meta, resolverId);
           app.ui.renderHistory({ newUrl: cleaning.output });
 
           app.syncing.push(cleaning.output);
 
-          if (request && !request.settled) {
+          if (request && !meta) {
             app.resolving.attachLate(cleaning.output, request, resolverId);
           }
         }
