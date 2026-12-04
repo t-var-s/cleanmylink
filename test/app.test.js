@@ -119,6 +119,10 @@ class FakeElement {
     return { height: 0 };
   }
 
+  scrollIntoView(options) {
+    (this.scrolledIntoView ||= []).push(options);
+  }
+
   removeAttribute(name) {
     this.attributes.delete(name);
   }
@@ -2350,6 +2354,98 @@ test("app reverses the rows and the entries inside a group on mobile", async () 
     "https://plain.example/p",
     "https://solo.example/s"
   ]);
+});
+
+// A mobile list taller than its section, scrolled to scrollTop.
+function scrollSection(documentObject, scrollTop) {
+  return Object.assign(documentObject.querySelector(".history-section"), {
+    scrollHeight: 1000,
+    clientHeight: 400,
+    scrollTop
+  });
+}
+
+test("app leaves a scrolled-up list alone on a late title or a merge, and pins one at its bottom", async () => {
+  const now = Date.now();
+  const { app, documentObject } = createHarness({ historyEntries: [
+    { url: "https://example.com/a", timestamp: now - 60_000 },
+    { url: "https://example.com/b", timestamp: now - 120_000 }
+  ] });
+
+  await app.init();
+  const section = scrollSection(documentObject, 100);
+
+  await lateTitle(app, "https://example.com/a", "A");
+  assert.equal(section.scrollTop, 100);
+  await app.syncing.apply([{ url: "https://example.com/c", timestamp: now - 90_000 }], undefined);
+  assert.equal(section.scrollTop, 100);
+
+  section.scrollTop = 600;
+  await lateTitle(app, "https://example.com/b", "B");
+  assert.equal(section.scrollTop, 1000);
+
+  section.scrollTop = 598;
+  await app.syncing.apply([{ url: "https://example.com/d", timestamp: now - 30_000 }], undefined);
+  assert.equal(section.scrollTop, 1000, "two pixels short of the bottom count as the bottom");
+});
+
+test("app pins the list after a clean and a layout change wherever it was", async () => {
+  const { app, documentObject, windowObject } = createHarness({ historyEntries: [
+    { url: "https://example.com/a", timestamp: Date.now() - 60_000 }
+  ] });
+
+  await app.init();
+  const section = scrollSection(documentObject, 100);
+
+  await pasteOnPage(documentObject, "https://example.com/new?utm_source=x");
+  assert.equal(section.scrollTop, 1000);
+
+  section.scrollTop = 100;
+  windowObject.innerWidth = 1280;
+  app.layout.apply();
+  assert.equal(section.scrollTop, 0, "desktop pins to the top");
+
+  section.scrollTop = 100;
+  windowObject.innerWidth = 390;
+  app.layout.apply();
+  assert.equal(section.scrollTop, 1000);
+});
+
+test("app scrolls a group opened by hand on mobile into view, and not one opened by a clean or on desktop", async () => {
+  const historyEntries = [
+    titledEntry("https://example.com/a1", 1, "A1"),
+    titledEntry("https://example.com/a2", 2, "A2"),
+    titledEntry("https://example.com/a3", 3, "A3")
+  ];
+  const { app, documentObject } = createHarness({ historyEntries });
+
+  await app.init();
+  scrollSection(documentObject, 0);
+  const group = documentObject.querySelector("#history-list").children[0];
+
+  group.offsetHeight = 300;
+  await toggleGroup(group, true);
+  assert.deepEqual(group.scrolledIntoView, [{ block: "nearest" }]);
+
+  await toggleGroup(group, false);
+  group.offsetHeight = 500;
+  await toggleGroup(group, true);
+  assert.deepEqual(group.scrolledIntoView, [{ block: "nearest" }, { block: "start" }], "a group taller than the list shows its summary");
+
+  // A clean opens the group, and the browser then reports the toggle.
+  await toggleGroup(group, false);
+  await pasteOnPage(documentObject, "https://example.com/a1");
+  const { details } = groupParts(group);
+  assert.equal(details.open, true);
+  await details.dispatchEvent({ type: "toggle" });
+  assert.equal(group.scrolledIntoView.length, 2);
+
+  const desktop = createHarness({ historyEntries, innerWidth: 1280 });
+  await desktop.app.init();
+  const desktopGroup = desktop.documentObject.querySelector("#history-list").children[0];
+  await toggleGroup(desktopGroup, true);
+  assert.equal(desktopGroup.scrolledIntoView, undefined);
+  assert.deepEqual([...desktop.app.state.openDomains], ["example.com"]);
 });
 
 test("app loads history entries with and without meta and re-validates every meta field", async () => {

@@ -307,7 +307,7 @@ export function createApp({
 
         const attached = await app.history.attachMeta(url, answer.meta, resolverId);
         if (attached) {
-          app.ui.renderHistory({ openUrl: url });
+          app.ui.renderHistory({ openUrl: url, keepScroll: true });
           app.syncing.push(url);
         }
 
@@ -456,7 +456,7 @@ export function createApp({
         }
 
         app.state.historyEntries = merged;
-        app.ui.renderHistory();
+        app.ui.renderHistory({ keepScroll: true });
         await app.history.persist();
         return true;
       },
@@ -825,10 +825,15 @@ export function createApp({
       // The first render fades the whole list in. After a clean only the new
       // entry animates, and the list module keeps the rest as they are. The
       // group of the link just cleaned, or of the one whose late title came
-      // in, opens; a group that exists no longer is forgotten.
-      renderHistory({ newUrl = null, openUrl = null } = {}) {
+      // in, opens; a group that exists no longer is forgotten. With
+      // keepScroll, for a title or a link that arrives from elsewhere, the
+      // list is pinned only when it was at its bottom, so a list the user has
+      // scrolled up stays where it is.
+      renderHistory({ newUrl = null, openUrl = null, keepScroll = false } = {}) {
         const entries = app.state.historyEntries;
         const isFirstRender = !app.state.historyRendered;
+        const { scrollHeight, clientHeight, scrollTop } = app.elements.historySection;
+        const pinScroll = !keepScroll || scrollHeight - clientHeight - scrollTop <= 2;
 
         app.state.historyRendered = true;
         app.elements.historyList.classList.toggle("is-entering", isFirstRender);
@@ -852,16 +857,28 @@ export function createApp({
         );
         app.historyList.render(rows, { arrival: newUrl });
 
-        app.ui.syncHistoryScroll();
+        if (pinScroll) {
+          app.ui.syncHistoryScroll();
+        }
       },
 
       // Called by the list module from a group's toggle, whether a user or a
-      // render opened or closed it.
-      onGroupToggle(domain, open) {
+      // render opened or closed it. An open the set did not hold came from the
+      // user. On mobile that group grows down from its summary, so it is
+      // brought into view, from its summary when it is taller than the list.
+      onGroupToggle(domain, open, element) {
+        const openedByHand = open && !app.state.openDomains.has(domain);
         if (open) {
           app.state.openDomains.add(domain);
         } else {
           app.state.openDomains.delete(domain);
+        }
+
+        if (openedByHand && app.layout.isMobile()) {
+          windowObject.requestAnimationFrame(() => {
+            const tall = element.offsetHeight > app.elements.historySection.clientHeight;
+            element.scrollIntoView({ block: tall ? "start" : "nearest" });
+          });
         }
       },
 
