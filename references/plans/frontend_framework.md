@@ -1,10 +1,21 @@
-This plan considers two changes to the front end: adopting a JavaScript framework, with Svelte, Vue, React, and Solid as the candidates, and adopting TypeScript. Nothing is decided. It was written on 2026-12-04 together with `frontend_history_groups.md` and `frontend_search.md`, because those two features are what make the question worth asking: they add state to the history list, and a refactor should be judged against the front end as it will be with them, not as it is today.
+This plan considers two changes to the front end: adopting a JavaScript framework, with Svelte, Vue, React, and Solid as the candidates, and adopting TypeScript. Both were decided against for now, later on the day it was written: see Decided for now. The rest is kept as the record of the question and is where it is taken up again. It was written on 2026-12-04 together with `frontend_history_groups.md` and `frontend_search.md`, because those two features are what make the question worth asking: they add state to the history list, and a refactor should be judged against the front end as it will be with them, not as it is today.
+
+## Decided for now
+
+On 2026-12-04, by the author:
+
+- No framework and no TypeScript. The effort goes into plain modern JavaScript, and `frontend_history_groups.md`, under How it is built, says what that means for the first feature built this way
+- The approach is expected to meet limits, and a refactor is accepted when it does. `frontend_history_groups.md` lists under Limits what counts as one. When one is met, this plan is opened again, and a rendering library for the list is weighed before a framework for the page
+- The spike is not run until then
+- The oldest browser the app is written for is modern Safari, taken as 17.4 in `frontend_history_groups.md`. This is what lets plain JavaScript use the methods a library used to be brought in for
+- Nothing is installed for this. What stands in for the tooling a framework or TypeScript would bring is Node's own test coverage, with thresholds on the new modules
 
 ## Decisions so far
 
 - The candidates are Svelte, Vue, React, and Solid, next to staying without a framework
 - The framework and TypeScript are two decisions. Either can be taken without the other
 - The choice is made on a spike that builds the same piece in each candidate, not on reputation
+- Grouping is built first, without a framework. `frontend_history_groups.md` was made actionable for that on 2026-12-04: its list module updates the list in place behind an interface a candidate can be put behind, and it records what that cost under Limits
 
 ## The front end today
 
@@ -32,7 +43,7 @@ The state the list will be drawn from: the entries, which change after a clean, 
 
 ## What a framework would change
 
-- It takes over turning that state into DOM and keeping the two in step. It updates the elements that changed and leaves the others, so an open group, the keyboard focus, and a running animation survive an update. Today's rebuild loses all three, and `frontend_history_groups.md` puts the open state back by hand
+- It takes over turning that state into DOM and keeping the two in step. It updates the elements that changed and leaves the others, so an open group, the keyboard focus, and a running animation survive an update. Today's rebuild loses all three. `frontend_history_groups.md` no longer rebuilds: it keeps the list's elements between renders, by seven rules in one module, and whether those rules hold up in the browser is the first measurement this plan waits for
 - It gives a place for view state and for values derived from it, and re-renders when they change, so the four calls to `renderHistory()` go away
 - It does not decide what the list shows. Grouping, ordering, matching a query, and which groups open are the project's own rules in any option, which is why `frontend_history_groups.md` puts them in a pure module first
 - It does not simplify the clipboard, the transformation display, the resolver race, or the service worker. Moving them into a framework means writing them again around its lifecycle and verifying the browser behaviour again
@@ -47,7 +58,7 @@ The state the list will be drawn from: the entries, which change after a clean, 
 
 What is written here is what is known without measuring. Sizes are left to the spike on purpose.
 
-- **No framework.** The view module from `frontend_history_groups.md`, a hand-written renderer, and view state in `state`. Nothing new to install, and the tests keep their doubles. The cost is the rebuild: state that lives in the DOM has to be put back by hand after each render, and each new kind of it adds to that
+- **No framework.** The view module from `frontend_history_groups.md`, its hand-written list module that keeps elements by key, and view state in `state`. Nothing new to install, and the tests keep their doubles. The cost is that the project owns the code a framework would bring: placing elements in order with as few moves as possible, putting focus back after a move, and keeping an animation from playing twice. A prototype on 2026-12-04 came to 159 lines for a list with groups. Each new kind of state held in the DOM that those rules do not cover adds to that
 - **A rendering library for the list.** Not on the list of four, but the step between none and a framework: a library such as lit-html renders tagged template literals into an existing element and updates in place, with no compile step and no component model. To be measured only if the spike shows the four are too much for the list alone
 - **Svelte.** Components are `.svelte` files compiled by a Vite plugin to code that updates the DOM directly, with a small runtime. State is declared with runes. TypeScript goes in `<script lang="ts">` and is checked by `svelte-check`, not by `tsc`. A component can be mounted into an existing element
 - **Vue.** A runtime with a virtual DOM. Components are `.vue` files compiled by a Vite plugin. Templates must be compiled at build time: compiling them in the browser needs `eval`, which the policy forbids. State is `ref` and `computed`. Types in templates are checked by `vue-tsc`
@@ -75,11 +86,12 @@ All four need a compile step for components, so `node --test` can no longer impo
 - Node 26, which the project requires, imports `.ts` files directly. Checked on 2026-12-04 with Node 26.13.1: a `node --test` file in JavaScript imported a `.ts` module with a union type and passed, with no build step and no flag. Node only strips the types, so the syntax must be erasable: no `enum`, no namespaces, no parameter properties
 - Vite strips types in the build the same way. Neither checks them
 - Checking needs `typescript` as a development dependency at the root and `tsc --noEmit` in `npm test`. Imports that name `.ts` files need `allowImportingTsExtensions` in the configuration
+- Checked on 2026-12-04 with the resolver's TypeScript 7.0.2 over `src/*.js` as it is, with `checkJs` and no annotation written: 30 reports without `strict`, none of them a defect. 18 are options objects whose shape is inferred from the defaults in a destructuring, 6 are `value`, `disabled`, and `offsetWidth` read from what `querySelector` returns, 2 are an argument a transform does not use, 2 are spreads, and the last two are `import.meta.env` and a property set on `window`. With `strict`: 313, of which 221 are parameters with no type; 107 of the 313 are in `app.js`. So the checker finds nothing wrong today, and what it asks for is annotation
 - Where types would pay first: the history entry and its `meta`, the rows of `frontend_history_groups.md`, a union that a renderer must handle in full, and the resolver's answers. `resolver/src/history.ts` already describes the same entry in TypeScript
 
 Options, from least to most:
 
-- **None.** As today
+- **None.** As today. Decided for now
 - **Checked JavaScript.** JSDoc types and `checkJs`. No file is renamed and no import changes; the annotations are wordier than TypeScript's
 - **TypeScript for new and pure modules.** The view module is written in `.ts`, and the modules without DOM access are converted when they are next touched. `app.js` stays JavaScript and imports them
 - **All of it.** `app.js` as well. It is one object literal whose groups refer to each other through `app`, built over injected doubles, so typing it is real work, and its test doubles need types or loosening
@@ -88,7 +100,9 @@ With a framework the last two meet: a rewrite of `app.js` into components would 
 
 ## Spike
 
-To be run before any decision, in a throwaway directory outside `src/`, one build per candidate and one without a framework.
+Not run now. It is run when a limit listed in `frontend_history_groups.md` is met, and by then the app holds the build without a framework, with its measurements.
+
+The build without a framework is the app itself. Each candidate gets a throwaway directory outside `src/`, and is also tried in the real app on a branch, by writing `createHistoryList({ documentObject, list, relativeTime, canShare, onShare, onToggle })` with it and running the browser checks of `frontend_history_groups.md` against the result.
 
 - The piece: the history list as it will be. Rows from the view module of `frontend_history_groups.md`, groups that open and close, a text field that filters the list as a stand-in for `frontend_search.md`, a button that adds an entry as a clean does, a button that gives an entry a title two seconds later as a late answer does, and the reversed order for mobile
 - Each build imports the same view module, so only the rendering and the state handling differ
@@ -97,14 +111,14 @@ To be run before any decision, in a throwaway directory outside `src/`, one buil
 
 ## Order of work
 
-Two orders are possible, and the choice is open:
+Two orders were possible. The first was taken on 2026-12-04:
 
 - **Grouping first.** `frontend_history_groups.md` lands without a framework. Its view module carries over to any option, the app gains the feature now, and the hand-written renderer becomes the baseline the spike compares against. The renderer and its tests in `app.test.js` are written a second time if a framework follows
 - **Decision first.** The spike runs before grouping, and grouping is built once, in whatever is chosen. The feature waits for the decision
 
 ## A first reading
 
-Given in conversation on 2026-12-04, before any spike, and recorded so the spike can prove it wrong:
+Given in conversation on 2026-12-04, before any spike, and recorded so the spike can prove it wrong. The decision that followed took its first two points and not its third: no TypeScript, for the reasons measured under TypeScript.
 
 - No framework for now. The state that is coming belongs to one list, and the view module holds the part that gets complicated. A framework reaches about 70 lines of `app.js` and would cost the test harness for the rest
 - If rebuilding the list starts to hurt, through lost focus, restarted animations, or per-item actions, a rendering library for the list alone before a framework for the page
@@ -124,7 +138,6 @@ Updated only if something is adopted.
 ## Open questions
 
 - How far should a framework reach: the list, the main page, or both pages?
-- Which order of work?
 - Is a larger download acceptable for an app whose purpose is one fast action, and how much?
 - Are new development dependencies welcome at all, given who installs them?
 - Should the spike also include the rendering library and Preact, or only the four candidates and the baseline?

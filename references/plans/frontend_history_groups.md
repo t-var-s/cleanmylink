@@ -1,44 +1,132 @@
 This plan groups history items by domain. When three or more saved links with a title share a domain, the list shows one row for the domain that opens to show the titles. It is the first of three plans written together on 2026-12-04: `frontend_search.md` is the next feature that adds state to the history list, and `frontend_framework.md` considers a JavaScript framework and TypeScript with both features in view.
 
+The plan was made actionable later the same day, and the question of `frontend_framework.md` was answered for now: no framework and no TypeScript, and the effort goes into plain modern JavaScript, with limits to be met when they come and a refactor accepted then. So this is the first feature built that way on purpose. The list is updated in place by a small module behind a narrow boundary, which is what keeps a later refactor to one file, and the build writes down what it cost and what would count as a limit. Both are under Limits.
+
 ## Decisions so far
 
 - Only entries with a title take part. An entry without a title shows its full URL as it does today, never joins a group, and does not count towards one
 - A group forms at three or more entries with the same domain. One or two stay separate items
-- The domain is the one already shown above a title: the URL's hostname without a leading `www.`, from `history.domainOf()`. So `en.wikipedia.org` and `pt.wikipedia.org` are two domains. There is no list of public suffixes
+- The domain is the one already shown above a title: the URL's hostname without a leading `www.`. So `en.wikipedia.org` and `pt.wikipedia.org` are two domains. There is no list of public suffixes
 - A group is a `details` element. Its `summary` shows only the domain. Inside, each item shows its title and its `Saved ... ago` line, without the domain line, which the summary already gives
 - A group sits in the list where its newest entry would sit. Inside, entries are newest first
 - A group is closed until something opens it. It opens by itself when the link just cleaned is in it, which includes the link whose late title makes it join or form a group
 - Grouping is computed for each render and stored nowhere. Storage, the sync with a resolver, and the resolver contract do not change
+- No framework and no TypeScript, decided on 2026-12-04. How the build is held to plain modern JavaScript is under How it is built
+- The oldest browser the app is written for is modern Safari, decided on 2026-12-04. The plan takes that as Safari 17.4, of March 2024, which is the release its newest method needs
+- The list is no longer emptied and rebuilt. Elements are kept between renders and changed in place, by a module that is the only code touching the list's children. The reasons are under The list module
+- Both new modules are plain JavaScript, and the two shapes a row can have are described in a comment above `buildHistoryView()`. No type annotations are added: nothing in `npm test` would check them, so they would be comments that can go stale. Whether the modules become TypeScript stays with `frontend_framework.md`, and would be a rename
 - `specifications.md` lags behind this plan. The sentences that will change are listed under Documents
 
 ## What it is for
 
 A person who cleans many links from one site, such as ten videos in an evening, gets a list where that site takes one row, and the other links stay in view. The history holds up to 100 entries for 72 hours, so one busy site can otherwise push everything else off the screen.
 
+## How it is built
+
+`frontend_framework.md` says a framework would take over turning state into DOM, update only the elements that changed, and so keep an open group, the keyboard focus, and a running animation through an update. Those are worth having without one. The structure that gives them is also what a refactor would need to find, if it comes:
+
+- **One derivation.** What the list shows is computed from state by a pure function, `buildHistoryView()`. A framework would not write this part, and it carries over to any option
+- **One place for view state.** The set of open groups is in `state`, and the DOM is written from it. The DOM is never read to find out what is open
+- **One writer.** `src/history-list.js` is the only code that touches the children of `#history-list`. Rows go in through `render()`, and a toggle and a share come out through two callbacks. This is the boundary named in `frontend_framework.md` under The history list only, so whatever might replace the module later has three names to answer to
+- **In-place updates.** Elements are kept by key, so what a framework is said to give for nothing is either had for a counted number of lines or shown to be more trouble than that
+
+The practices the two new modules are held to. The numbers, and what is said to have been tried, are from this machine on 2026-12-04 with Node 26.13.1:
+
+- **The platform first.** `details` and `summary` for the group, with no script for opening, the keyboard, or the expanded state; `:focus-visible` for the ring; `scrollIntoView` and `scroll-margin` for the scroll. Script is written only for what the platform does not do
+- **`app.js` gets smaller.** New code goes into modules that take what they need as arguments, as `createResolver()` does. `app.js` keeps the wiring and loses the roughly 80 lines that render the list. It is 1,782 lines before step 1, and a step that makes it longer is looked at again
+- **Nothing is changed in place that was passed in.** `buildHistoryView()` uses `toReversed()` and builds new arrays, and its tests pass it deeply frozen entries and a frozen set, so a write throws instead of going unnoticed. Tried on the prototype
+- **Language features that modern Safari has.** Vite lowers syntax to its build target and adds no missing functions, so a method is usable when the oldest browser has it, and that is now Safari 17.4. `Map.groupBy()` does the grouping, `toReversed()` the mobile order, and `Set.prototype.intersection()` the pruning of the open groups. With `Map.groupBy()` the view module of the prototype went from 51 lines to 23 and passed the same tests. All three were run on this Mac in the JavaScript engine of Safari 27.2 and in Node. Nothing from after 17.4 is used: iterator helpers, for one, came with 18.4
+- **Coverage from Node itself.** `node --test --experimental-test-coverage` needs nothing installed, and `--test-coverage-lines` and `--test-coverage-branches` fail the run below a threshold. The unit tests cover 94.3% of lines and 93.7% of branches of `src/` today, and `app.js` 91.3% and 90.1%. The two new modules are held to 100% of both, which is reachable because one has no DOM and the other is small
+- **No types.** `checkJs` over `src/` as it stands found nothing wrong, and annotations that nothing checks are comments
+
+Considered and left out, with the reason:
+
+- **Custom elements.** A `history-list` element would bring a lifecycle and its own tag. It needs `customElements` and `HTMLElement` to exist where the tests run, and the tests run on doubles
+- **`template` elements cloned from the page.** The markup would live in `index.html`. The doubles would have to learn `cloneNode` and a selector engine, for a handful of elements built with `createElement` today
+- **A store that renders when state changes.** The four calls to `renderHistory()` differ in what they know: which link arrived, which one to open for, whether to keep the scroll. A store would have to carry those as state that lasts one render
+- **One delegated listener on the list.** `toggle` does not bubble, the doubles do not bubble anything, and with elements kept each listener is added once
+- **`moveBefore()`.** Measured below. It would make rule 7 unnecessary only where it exists
+
+Measured on 2026-12-04 in headless Chromium 158, with a prototype of the two modules in a scratch directory:
+
+- Emptying and rebuilding the list moves focus to `body`
+- Moving an element with `insertBefore` drops focus from a link inside it and restarts its CSS animation from zero
+- Inserting a sibling before an element does neither. Replacing the children of a focused link does neither
+- `moveBefore` exists there and keeps both. It is not used: WebKit and Firefox could not be checked on this machine, and the two rules under The list module make it unnecessary
+- A `details` created open fires one `toggle` after it is in the page. Setting `open` to the value it has fires none. A click on the summary changes `open` at once and fires `toggle` in a later task
+- The prototype kept focus and the arrival animation through a late title, kept focus through a merge that added an entry, formed an open group on a late title with focus still on the link that moved into it, and kept a closed group closed through a re-render and a reversal. `src/history-view.js` was 51 lines, 23 once it used `Map.groupBy()`, and `src/history-list.js` 159
+
 ## Design
 
 ### The view module
 
-The work of deciding what the list shows moves out of `ui.renderHistory()` into a pure module with no DOM access, in the manner of `src/sync.js` and `src/diff.js`. It is called `src/history-view.js` here; whether it is written in TypeScript is decided in `frontend_framework.md`.
+`src/history-view.js`, pure, with no DOM access, in the manner of `src/sync.js` and `src/diff.js`.
 
-- `buildHistoryView(entries, { openDomains, reverse })` returns the rows to render, in render order:
+- `GROUP_MIN` is `3`
+- `domainOf(url)` moves here from `history.domainOf()`, unchanged, so the group key and the text on screen cannot drift apart. `history.domainOf()` goes away, and its two assertions in `test/app.test.js` move to the new test file
+- `buildHistoryView(entries, { openDomains = new Set(), reverse = false } = {})` returns the rows to render, in render order:
   - `{ kind: "entry", entry, domain }` for a single item, where `domain` is absent for an entry without a title
   - `{ kind: "group", domain, entries, open }` for a group
 - `entries` is `state.historyEntries`, already valid and newest first. The function changes neither it nor `openDomains`
-- One pass does the grouping: count titled entries per domain, then walk the entries in order; an entry of a domain with three or more is added to that domain's group, and the group is emitted at the position of its first member. Since the input is newest first, that is the position of its newest entry, and no second sort is needed
+- `Map.groupBy()` puts the titled entries under their domains, in the order they came. Then one walk over the entries: an entry whose domain holds fewer than `GROUP_MIN` becomes a single row, and the first entry of a larger domain emits the group, with the entries `Map.groupBy()` collected. Since the input is newest first, that is the position of the group's newest entry, and no second sort is needed
 - `reverse` is true on mobile. It reverses the rows and the entries inside each group, so the newest entry of a group sits closest to the action area like the newest entry of the list
-- `domainOf(url)` moves into this module, so the group key and the text on screen cannot drift apart. `history.domainOf()` goes away, and the two assertions on it in `test/app.test.js` move to the new test file
 - The options are an object so `frontend_search.md` can add its own without changing the callers
 
-Tests of grouping, ordering, and the open flag call this function and need no DOM. This is the part a framework would not write, and it survives whatever `frontend_framework.md` decides.
+### The list module
+
+`src/history-list.js`. `createHistoryList({ documentObject, list, relativeTime, canShare, onShare, onToggle })` returns `{ render(rows, { arrival = null } = {}) }`.
+
+- `list` is the `#history-list` element. `relativeTime(timestamp)`, `canShare(entry)`, and `onShare(entry)` are the app's own functions, passed in so the module knows nothing of the app
+- `arrival` is the URL of the link just cleaned, or `null`
+- `onToggle(domain, open, element)` is called from the `toggle` event of a group
+
+The rules, each of which a test or a browser check below holds to:
+
+1. **One element per key.** An item is kept in a map by its URL and a group by its domain. A record that a render did not use is dropped from its map at the end of that render, so a group that dissolves and forms again is a new element
+2. **The arrival is always new.** The item for `arrival` is built from scratch even when its URL had an element, so a link cleaned a second time arrives like any other
+3. **A link is changed, not replaced.** The `li` and its `a` stay for the life of the record. The spans inside the link are replaced only when the title or the presence of the domain line changes, and the `Saved ... ago` text is set on every render. The click listener is added once, when `canShare(entry)` is true at creation, reads the entry from the record so it never shares a stale one, and returns the promise of `onShare()`, because the tests' `dispatchEvent` awaits its handlers
+4. **Placing moves as little as it can.** One function serves the list and the inner list of every group:
+
+   ```js
+   function place(parent, nodes) {
+     const wanted = new Set(nodes);
+     for (const child of Array.from(parent.children)) {
+       if (!wanted.has(child)) {
+         parent.removeChild(child);
+       }
+     }
+
+     nodes.forEach((node, index) => {
+       const current = parent.children[index] ?? null;
+       if (current !== node) {
+         // An element from an earlier render loses is-new here: rule 5
+         parent.insertBefore(node, current);
+       }
+     });
+   }
+   ```
+
+   Played against a double that logs its calls: a new first, last, or middle element is one insert and no move; an expired element is one removal; an element that goes to the front is one move; a reversal of four is three moves; three items giving way to their group are three removals and one insert
+5. **`is-new` is not replayed.** The item for `arrival` gets `is-new`, and a render with an arrival takes it from every other item. A render without one leaves it where it is, so a late title or a merge that lands during the 320 ms of the arrival does not cut it short, as today's rebuild does. An element that was not created in this render and has to be inserted, into the list or into a group, loses `is-new` first, because the insert would play the animation again. That is what makes a late title that forms a group show no arrival
+6. **`open` is written from the row.** `details.open` is set from `row.open` when the two differ, and the module keeps no opinion of its own. A click closes a group at once and its `toggle` comes a task later, so a render that lands between the two opens the group again. That gap is left as it is
+7. **Focus is put back once.** `render()` notes `documentObject.activeElement` when the list contains it, and after placing, focuses it again with `preventScroll` when the list still contains it and it is no longer the active element. It asks `contains()` both times and not `isConnected`, which the doubles do not have. This covers every move there is: a reversal, an item going into or out of a group, a group going to the front
+
+The doubles in `test/app.test.js` keep `className` and `classList` apart, and existing assertions compare an item's `className` with `history-item` whatever its title. So the module writes `history-item` and `is-new` through `className` and `has-title` through `classList.toggle()`, as `renderHistory()` does today, and remembers on the record whether an item is marked.
 
 ### Which groups are open
 
 - `state.openDomains` is a `Set` of domains. It lives in memory only: a reload shows every group closed
-- `ui.renderHistory()` empties and rebuilds the list on every call, and it is called from four places: after a clean, after a late title, after a sync merge, and on a layout change. A group the user opened would close under them at each one, so the renderer sets `details.open` from the row's `open` flag every time
-- A `toggle` listener on each `details` writes the element's state back: open adds the domain, closed deletes it. Setting `open` from code also fires `toggle`, which then writes the value it already has
-- Opening by itself: `renderHistory({ newUrl })` adds the domain of `newUrl` to `openDomains` before building the view when that entry has a title. `resolving.attachLate()` passes the URL it attached a title to through a second option, `openUrl`, so the group opens without the item playing the arrival animation a second time. A sync merge passes nothing: a title that arrives from another device can form a group, and that group is closed
-- A domain in `openDomains` that no longer forms a group is deleted at render, so a group that dissolves through expiry and forms again later starts closed
+- `ui.renderHistory({ newUrl = null, openUrl = null, keepScroll = false } = {})` is still called from the same four places: after a clean, after a late title, after a sync merge, and on a layout change. It does, in order:
+  1. the first-render flag, `is-entering`, and the empty text, as today
+  2. for `newUrl ?? openUrl`: when that entry has a title, add its domain to `openDomains`
+  3. `buildHistoryView(state.historyEntries, { openDomains, reverse: layout.isMobile() })`
+  4. replace `openDomains` with its `intersection()` with the domains that are groups in the rows, so a group that dissolves through expiry and forms again later starts closed, and a domain added in step 2 that formed no group leaves nothing behind
+  5. `app.historyList.render(rows, { arrival: newUrl })`
+  6. the scroll, under Scroll
+- `resolving.attachLate()` passes `{ openUrl: url, keepScroll: true }`, so the group opens without the item playing the arrival a second time. A sync merge passes `{ keepScroll: true }`: a title that arrives from another device can form a group, and that group is closed. A layout change passes nothing
+- `ui.onGroupToggle(domain, open, element)` is what the list module calls. An open the set did not hold came from the user and not from a render, which is how the scroll below tells the two apart. It then adds the domain when open and deletes it when closed
+- `app.historyList` is created inside `createApp()` next to `resolver`, with callbacks that go through `app` at call time, so a test that replaces `app.sharing.shareEntry` is still heard. The `try` around the share, with its ignored `AbortError` and its logged error, moves from `renderHistory()` to `sharing.shareFromHistory(entry)`, which is what `onShare` calls
+- `ui.getOrderedEntries()` goes, since the view takes `reverse`
 
 ### Markup and style
 
@@ -59,23 +147,26 @@ Tests of grouping, ordering, and the open flag call this function and need no DO
 ```
 
 - Built with `createElement` and `textContent` like the rest of the list
-- `renderHistory()` splits into a function that builds one item, with a flag for leaving the domain line out, and one that builds a group from items. The share handler, the `aria-label` with the title, and the safe link attributes stay in the first and so apply inside a group unchanged
-- `details` and `summary` bring the keyboard behaviour and the expanded state for assistive technology with no script
-- The summary takes the look of `.history-domain` at a size that makes a comfortable tap target, with the same focus ring as `.history-link`. The inner list takes the outer list's gap and an indent, so its items read as belonging to the domain
+- `details` and `summary` bring the keyboard behaviour and the expanded state for assistive technology with no script. The summary keeps the browser's own marker
+- `.history-group` is a block, not the flex row of `.history-item`, and its `details` takes the width of `.history-link`: all of it on mobile, `min(100%, 22rem)` against the right edge on desktop
+- `.history-group-summary` takes the colour and size of `.history-domain`, the padding of `.history-link` so it is as easy to tap, `cursor: pointer`, and on `:focus-visible` the ring of `.history-link`
+- `.history-group-list` is the outer list again, with no bullets, the same `0.6rem` gap, that gap above its first item, and a left indent of `0.75rem`, so its items read as belonging to the domain
 - Opening and closing is not animated in the first version
 - The item of the link just cleaned keeps `is-new` inside its group. The group row itself does not animate
 - The stylesheet is the only place styles are set: the Content Security Policy is `style-src 'self'`
 
 ### Scroll
 
-- On mobile `ui.syncHistoryScroll()` pins the list to its bottom after every render, and the list is reversed. A group that opens by itself after a clean is at the bottom, so the pin shows its newest items
-- A group the user opens by hand grows downwards from its summary. Near the bottom of the list its items would land out of view, so the `toggle` listener brings the group into view on the next frame. Which edge it aligns to when the group is taller than the list is settled in the browser, not here
-- On desktop the list is pinned to the top after a render, and a group opened by hand needs nothing
+- After a clean, on the first render, and on a layout change the list is pinned as today: to its bottom on mobile, to its top on desktop. A group that opens by itself after a clean is at the bottom of the reversed mobile list, so the pin shows its newest items
+- With `keepScroll`, `renderHistory()` reads, before it touches the list, whether the mobile list is at its bottom: `scrollHeight - clientHeight - scrollTop <= 2` on `.history-section`. It pins afterwards only when it was. Today a late title or a merge pins whatever the person was reading, which mattered little while there was nothing in the list to open. This is the one change in the plan to behaviour that exists, and it is step 5 so it can be left out. In the test doubles every size is `0` unless a test sets it, so the list counts as at its bottom, and the two tests that set a height do it for the transformation display and an easing, not for a late title or a merge
+- A group the user opens by hand grows downwards from its summary. On mobile `ui.onGroupToggle()` brings it into view on the next frame: `element.scrollIntoView({ block: "nearest" })`, or `block: "start"` when the group is taller than the section, so the summary stays in view. The mobile panel is fixed over the bottom of the section, so whether `nearest` leaves the last item behind the panel is looked at in step 6, and `scroll-margin-bottom` on `.history-group` is the fix if it does
+- On desktop the page scrolls and a group opened by hand needs nothing
 
 ## Steps
 
-1. `src/history-view.js`: `buildHistoryView()` and `domainOf()`
-2. `test/history-view.test.js`, added to `test:unit` in `package.json`:
+Each step ends with `npm test` passing and is one commit. Before the first: 174 unit tests pass, and the main page loads 28.11 kB and 19.15 kB of JavaScript, 8.96 kB and 6.86 kB gzipped.
+
+1. **The view module.** `src/history-view.js` with `GROUP_MIN`, `domainOf()`, and `buildHistoryView()`. `src/app.js` imports `domainOf` for the one line that uses it, and `history.domainOf()` is deleted. `test/history-view.test.js` is added to `test:unit` in `package.json`:
    - two titled entries of a domain stay single; three form a group
    - entries without a title stay single, and three of them on one domain form no group
    - a domain with two titled and one untitled entry forms no group
@@ -83,42 +174,98 @@ Tests of grouping, ordering, and the open flag call this function and need no DO
    - entries inside a group are newest first
    - `reverse` reverses the rows and the entries inside each group
    - `open` follows `openDomains`
-   - `www.` is dropped for the key and other subdomains are kept apart
-   - the arguments are not changed
-3. `src/app.js`: `state.openDomains`; `ui.renderHistory()` built on the view, with the two builder functions, the `toggle` listener, the opening rule for `newUrl` and `openUrl`, and the pruning of `openDomains`; `resolving.attachLate()` passes `openUrl`; `ui.getOrderedEntries()` goes, since the view takes `reverse`
-4. `src/styles.css`: `.history-group`, `.history-group-summary`, `.history-group-list`, at both layouts
-5. `test/app.test.js`: `FakeElement` gains `open` and whatever the scroll step calls. New tests:
+   - `www.` is dropped for the key, other subdomains are kept apart, and the host is lower-cased with no port
+   - the arguments are not changed: they are passed deeply frozen in every test of this file
+
+   `test:unit` gains `--experimental-test-coverage --test-coverage-include='src/history-*.js' --test-coverage-lines=100 --test-coverage-branches=100`, so the thresholds apply to the new modules only and the report stays short. Nothing on screen changes
+2. **The same list, with elements kept.** `src/history-list.js` for `entry` rows only: rules 1 to 5 and 7. `renderHistory()` builds its rows in three lines for now, one `entry` row per entry with its domain when it has a title, reversed on mobile, and calls `app.historyList.render()`. `sharing.shareFromHistory()`. `FakeElement` gains `parentNode`, kept by `append`, `insertBefore`, `removeChild`, `replaceChildren`, and the `innerHTML` setter; `insertBefore(node, reference)`, which takes the node out of its parent first as the DOM does; `removeChild`; `replaceChildren`; and `contains`. The 174 tests pass with two assertions changed and no other, which is the check that this step changed nothing else. Both follow from rule 5, and both said that the cleaned item's `className` is back to `history-item` after a later render, which was the rebuild cutting the arrival short: in `app writes an unlisted host at once, sends the offline URL, and attaches the late meta in place`, after the late title, and in `app pushes the one entry a clean saved with keepalive, without the clean waiting, and again when its title arrives`, after the merge. Each now says that the cleaned item is still `history-item is-new` and that it is the same object, and the second that the item merged in is `history-item`. New tests in `test/app.test.js`:
+   - after a late title the item and its link are the same objects as before, and the link's children are the domain, the title, and the saved line
+   - after a merge that adds an entry, every item that was there is the same object
+   - a clean of a URL already in the list gives it a new item, marked `is-new`
+   - a late title after a clean leaves `is-new` on the cleaned item; a second clean takes it away; a layout change takes it away
+   - an entry that expires takes its element out, and the others are the same objects
+   - a link that loses focus to a move has it again after the render. The test makes the list's `insertBefore` set `documentObject.activeElement` to `body`, as a browser does, and resizes to the other layout
+
+   A late title in a test is `app.resolving.attachLate(url, { promise: Promise.resolve({ meta: { title } }) }, undefined)`. Lines of the new module and of `FakeElement`'s additions go into Limits here, before groups are in them
+3. **Groups.** The list module gains `group` rows: rules 6 and the group half of 1 and 4. `state.openDomains`, `ui.onGroupToggle()`, and `renderHistory()` as under Which groups are open, with `buildHistoryView()` in place of the three lines. `resolving.attachLate()` passes `openUrl`. `ui.getOrderedEntries()` is deleted. `FakeElement` gains `open`. An existing test whose fixture has three or more titled entries on one domain now renders a group: its fixture gets distinct domains, and what it asserts stays. New tests in `test/app.test.js`:
    - three titled entries of one domain render one group row, with the domain as the summary and items without a domain line
    - a clean whose entry lands in a group renders the group open and marks only that item `is-new`
-   - a late title that forms a group renders it open, with no item marked `is-new`
-   - a group the user opened is still open after a re-render for a sync merge and for a layout change
+   - a late title that forms a group renders it open, with no item marked `is-new`, and the three links are the same objects that were in the list
+   - a group the user opened is still open, and the same element, after a re-render for a sync merge and for a layout change
    - a group the user closed stays closed after a re-render
    - a sync merge that forms a group renders it closed
+   - a group that loses a member to expiry gives its two remaining items back to the list, and is closed when a third title forms it again
    - an item inside a group shares only its URL, and is a safe external link when sharing is unavailable
    - mobile order: rows reversed and the entries inside a group reversed
-   The existing `app renders a title with only the domain above it and the URL alone without one` stays true for one or two entries
-6. `references/implementations.md` and `references/tests.yaml`, as under Documents
+
+   A user's toggle in a test is `details.open = false` and then `await details.dispatchEvent({ type: "toggle" })`. The existing `app renders a title with only the domain above it and the URL alone without one` stays true for one or two entries
+4. **Styles.** `src/styles.css`: `.history-group`, `.history-group-summary`, `.history-group-list`, with the desktop width inside the existing `min-width: 960px` block. Checked in the browser at 390x844 and 1440x800
+5. **Scroll.** `keepScroll` and the scroll in `ui.onGroupToggle()`. `FakeElement` gains `scrollIntoView`, which records its argument. New tests:
+   - a late title and a sync merge leave `scrollTop` alone when the mobile list is not at its bottom, and pin it when it is
+   - a clean and a layout change pin it wherever it was
+   - a group opened by hand on mobile is scrolled into view, and one opened by a clean is not
+6. **The browser.** The checks under Verification. Whatever they change in `src/` comes back through `npm test`
+7. **Documents and measurements.** `implementations.md` and `tests.yaml` as under Documents, and the table under Limits filled in
 
 ## Verification
 
-- `npm test`
-- In the browser through playwright-cli against the dev server and `npm run resolver`, which gives every link a made-up title, at a mobile and a desktop size:
+- `npm test` after every step
+- In the browser through playwright-cli against `npm run dev` and `npm run resolver`, which gives every link a made-up title, at 390x844 and at 1440x800. The first three are the feature, and the rest are the comparison:
   - clean three links of one domain: at the third title the three items become one open group with the new link in view
-  - close the group, clean a link of another domain: the group stays closed and moves down one place
-  - open a group by hand near the bottom of a long mobile list: its items are in view
+  - close the group, clean a link of another domain: the group stays closed and moves one place
+  - open a group by hand near the bottom of a long mobile list: its items are in view and not behind the panel
   - keyboard: Tab reaches the summary, Enter and Space toggle it, Tab then reaches the links inside
+  - with `npm run resolver -- --delay 150`, clean a link: the arrival animation runs to its end while the title replaces the URL. Read `getAnimations()[0].currentTime` on the item before and after the title
+  - with `--delay 2000`, clean a link and Tab to an older link before the title arrives: `document.activeElement` is the same link afterwards
+  - with `--delay 2000`, clean a third link of a domain and focus one of the other two: after the group forms, focus is on that link inside the group
+  - focus a summary and resize from 390 to 1440 wide: focus is still on it and the group has kept its state
+  - with `npm run resolver -- --history` and a second browser context on the same address, scroll the mobile list up, open a group, and clean a link in the other context: after the merge the scroll position and the open group are as they were
   - the production policy under `npm run serve` reports no Content Security Policy violation
+- By hand in Safari on an iPhone and in Firefox, which playwright-cli has no browser for on this machine: the focus and animation checks above, and the tap target of the summary. If Safari does not put focus back after a move, that goes into Limits as it is found
+- By hand in any browser: find in page for a title inside a closed group. Where the browser opens the group to show the match, the group is still open after the next clean, because the `toggle` reached `openDomains`
+
+## Limits
+
+The approach is expected to meet limits, and a refactor is accepted when it does. This section is how a limit is recognised as one, and not argued about afterwards. The table is filled in at step 7, as measurements, and again when `frontend_search.md` has been built on the same modules.
+
+| Measure | Before | After, to fill in |
+| --- | --- | --- |
+| Code for the list | about 80 lines in `app.js`: `renderHistory()`, `getOrderedEntries()`, `domainOf()` | lines of `history-view.js`, of `history-list.js` after step 2 and after step 3, and of what stays in `app.js` |
+| JavaScript the main page loads, gzipped | 8.96 kB and 6.86 kB | |
+| Packages added | | none expected |
+| Production policy | unchanged | violations seen under `npm run serve` |
+| Tests | 174, `node --test`, no build step; 94.3% of lines and 93.7% of branches | number; coverage of `src/` and of the two modules; lines added to `FakeElement`; what a test of `a late title that forms a group renders it open` came to in lines |
+| `app.js` | 1,782 lines | |
+| What only a browser could check | | each check that the doubles could not hold, by name |
+| Focus, open group, scroll, arrival animation | all lost or reset on every render | one line for each of the four after a clean, a late title, a merge, and a layout change: kept with no code for it, kept by which rule, or lost |
+| Rules a rendering library would own | | rules 1 to 7 above, with the lines each took |
+| Rules that stay in any option | | grouping, the opening rule, the pruning of `openDomains`, the scroll |
+| Defects in order or identity | | each bug found after step 3's tests first passed that was in `place()` or in the records, with its cause |
+
+Any of these is a limit, and reopens `frontend_framework.md`, where a rendering library for the list comes before a framework for the page:
+
+- `history-list.js` goes well past twice the prototype's 159 lines, or a second list needs the same code
+- More than two defects in order or identity turn up in step 6, or one turns up that the doubles could not have caught and a DOM implementation would have
+- A kind of state held in the DOM turns up that rule 7 does not cover and that needs its own rule, such as a text selection or a field inside an item
+- Safari or Firefox lose focus or an animation where Chromium does not, and the fix is particular to one browser
+- The doubles become the work: a feature needs more lines added to `FakeElement` than to `src/`, or a defect reaches the browser that a real DOM in the tests would have caught. That is a limit of the test doubles before it is one of plain JavaScript, and the first answer to it is a DOM for the tests, which is an installed package and so a question for the author
+
+None of them is met while every cell of the survival row reads kept, the module stays near its size, and the tests still run on the doubles with no build step. If one is met, the refactor starts from `createHistoryList()`: whatever replaces the module takes the same rows and gives back the same two callbacks, and `history-view.js` and the rest of `app.js` do not change.
 
 ## Documents
 
-- `specifications.md`, the author's to change. Under History behavior, after the sentence on titles, something like: `Three or more entries with a title and the same domain are shown as one group: a row with the domain that opens to show the titles. A group sits where its newest entry would sit, and opens by itself when a link just cleaned is in it.` The ordering rules gain that a group is ordered by its newest entry, and that mobile reverses the entries inside a group as well
-- `implementations.md`: the file list gains the view module and its test; History rendering describes the rows, the two builder functions, `state.openDomains`, and the opening rule; Layout behavior gains the scroll after a toggle
-- `tests.yaml`: a `history-view-grouping` entry for the module, an `app-history-groups` entry for the rendering, `app-history-responsive-ordering` gains the order inside a group, and a `browser-history-groups` entry for the checks above
+- `specifications.md`, the author's to change. Under History behavior, after the sentence on titles, something like: `Three or more entries with a title and the same domain are shown as one group: a row with the domain that opens to show the titles. A group sits where its newest entry would sit, and opens by itself when a link just cleaned is in it.` The ordering rules gain that a group is ordered by its newest entry, and that mobile reverses the entries inside a group as well. If step 5 stays, the mobile rule gains that a title or a link arriving from elsewhere does not move a list the person has scrolled
+- `implementations.md`: a sentence under Current architecture names the oldest browser, which nothing states today; the file map gains the two modules and the view's test; the paragraph on `ui.renderHistory({ newUrl })` under Height easing and the Rendering and safety list describe the rows, the list module with its seven rules, `state.openDomains`, and the opening rule; Responsive behavior gains `keepScroll` and the scroll after a toggle; Validation status and gaps gains the coverage thresholds on the two modules and what was left to check by hand
+- `tests.yaml`: a `history-view-grouping` entry for the module; an `app-history-kept-elements` entry for step 2; an `app-history-groups` entry for step 3; `app-history-entrance` gains that a late title leaves `is-new` in place, and the two `covers` lines that say a late answer re-renders with no `is-new` and that a merge re-renders with nothing marked new are reworded to match the two changed assertions of step 2; `app-history-responsive-ordering` gains the order inside a group and the scroll of step 5; a `browser-history-groups` entry for the first four browser checks and a `browser-history-in-place-updates` entry for the rest, each with its device line
 
-## Open questions
+## Left to the author
 
-- Should the summary also show how many links the group holds, such as `example.com · 5`? Decided so far: only the domain
-- Should the summary show when the newest link in the group was saved, as items do?
-- Should open groups be remembered across a reload? The plan keeps them in memory only
-- When a title arrives through a sync and forms a group, three items in view become one closed row. Is that right, or should a group never form under the user without opening?
-- Should opening be animated where the browser can animate `details` content?
+None of these holds up a step. Each has the answer the first version is built with.
+
+- Should the summary also show how many links the group holds, such as `example.com · 5`? Built with: only the domain
+- Should the summary show when the newest link in the group was saved, as items do? Built with: no
+- Should open groups be remembered across a reload? Built with: memory only
+- When a title arrives through a sync and forms a group, three items in view become one closed row. Is that right, or should a group never form under the user without opening? Built with: it forms closed
+- Should opening be animated where the browser can animate `details` content? Built with: no
+- Is step 5 wanted? Built with: yes, as its own commit
+- Which release does modern Safari mean? Built with: 17.4. A newer answer changes nothing here, and an older one takes `Map.groupBy()` out again, for about 30 lines
