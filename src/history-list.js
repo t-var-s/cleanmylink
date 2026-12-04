@@ -100,7 +100,7 @@ export function createHistoryList({ documentObject, list, relativeTime, canShare
     details.addEventListener("toggle", () => onToggle(domain, details.open, element));
     element.append(details);
     created.add(element);
-    return { element, details, inner };
+    return { element, details, summary, inner };
   }
 
   // Rule 4: brings parent's children to exactly nodes, in order, moving as
@@ -127,7 +127,8 @@ export function createHistoryList({ documentObject, list, relativeTime, canShare
   }
 
   function render(rows, { arrival = null } = {}) {
-    // Rule 7: a move can take focus from a link, so it is put back once.
+    // Rule 7: a move can take focus from a link, so it is put back once. A
+    // link in a closed group cannot take it, so its group's summary does.
     const active = documentObject.activeElement;
     const focused = list.contains(active) ? active : null;
     const usedItems = new Set();
@@ -185,7 +186,8 @@ export function createHistoryList({ documentObject, list, relativeTime, canShare
     }
 
     if (focused && list.contains(focused) && documentObject.activeElement !== focused) {
-      focused.focus({ preventScroll: true });
+      const closed = [...groups.values()].find((group) => !group.details.open && group.inner.contains(focused));
+      (closed ? closed.summary : focused).focus({ preventScroll: true });
     }
   }
 

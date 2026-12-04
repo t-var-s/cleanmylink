@@ -2243,6 +2243,52 @@ test("app keeps a group the user closed closed through the next render", async (
   assert.equal(list.children[0], group);
 });
 
+test("app focuses the summary of a group that a merge forms closed around the focused link", async () => {
+  const { app, documentObject, windowObject } = createHarness({ historyEntries: [
+    titledEntry("https://example.com/a1", 1, "A1"),
+    { url: "https://plain.example/p", timestamp: Date.now() - 2 * 60_000 },
+    titledEntry("https://example.com/a2", 3, "A2")
+  ] });
+  const list = documentObject.querySelector("#history-list");
+  const { body } = documentObject;
+
+  await app.init();
+  const link = list.children[2].children[0];
+  const linkFocus = trackFocus(documentObject, link);
+  // A browser moves focus to body when the focused element moves, and a link
+  // inside a closed details cannot take it back.
+  const insertBefore = list.insertBefore.bind(list);
+  list.insertBefore = (node, reference) => {
+    documentObject.activeElement = body;
+    return insertBefore(node, reference);
+  };
+
+  await app.syncing.apply([titledEntry("https://example.com/a3", 4, "A3")], undefined);
+
+  const group = list.children[1];
+  const { details, summary, inner } = groupParts(group);
+  assert.equal(details.open, false);
+  assert.ok(inner.children.some((item) => item.children[0] === link), "the link moved into the group");
+  assert.deepEqual(linkFocus, []);
+  assert.equal(summary.focused, true);
+
+  // Inside an open group the link itself takes focus back, and a link outside
+  // a closed group does too.
+  await toggleGroup(group, true);
+  const insideFocus = trackFocus(documentObject, link);
+  windowObject.innerWidth = 1280;
+  app.layout.apply();
+  assert.deepEqual(insideFocus, [{ preventScroll: true }]);
+
+  await toggleGroup(group, false);
+  const plainLink = list.children[1].children[0];
+  assert.equal(plainLink.href, "https://plain.example/p");
+  const plainFocus = trackFocus(documentObject, plainLink);
+  windowObject.innerWidth = 390;
+  app.layout.apply();
+  assert.deepEqual(plainFocus, [{ preventScroll: true }]);
+});
+
 test("app renders a group a sync merge forms closed", async () => {
   const { app, documentObject } = createHarness({
     historyEntries: [

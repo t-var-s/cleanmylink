@@ -571,6 +571,7 @@ automated:
       - a group the user opened is still open, and the same element, after a re-render for a sync merge and for a layout change
       - a group the user closed stays closed after the next clean
       - a sync merge that forms a group renders it closed
+      - when a merge forms a closed group around the focused link, the group's summary takes focus and the link is not focused; inside an open group the link itself is focused again, and so is a link outside a closed group
       - a group that loses a member to expiry gives its two remaining items back to the list with their domain lines, forgets its open state, and is a new closed element when a third title forms it again
       - an item inside a group shares only its URL, and is a safe external link when sharing is unavailable
       - a fixture with three titled entries on one domain now renders a group, so the sync test's titled entries are on distinct domains
@@ -1116,7 +1117,7 @@ manual_verified:
       - focus stays on the same summary and the group keeps its state
       - after the merge the list's scrollTop and the open group, the same element, are as they were
       - the production policy reports no violation and the console shows no error
-    observed: as expected. The animation read 100 and 183 ms on either side of the title on mobile and 133 and 150 ms on desktop, and ended at 320 ms. The link that moved into a group fired focusout and then focusin, so the move took focus and rule 7 of history-list.js put it back. After the merge the mobile list kept scrollTop 60. The production check seeded IndexedDB because the production connect-src does not reach the local resolver
+    observed: as expected. The animation read 100 and 183 ms on either side of the title on mobile and 133 and 150 ms on desktop, and ended at 320 ms. The link that moved into a group fired focusout and then focusin, so the move took focus and rule 7 of history-list.js put it back. After the merge the mobile list kept scrollTop 60. The production check seeded IndexedDB because the production connect-src does not reach the local resolver. With --history, a merge that formed a closed group around the focused link first left focus on body; since rule 7 hands focus to the group's summary there, the summary is focused and :focus-visible, Enter opens the group, and Tab reaches its newest link
 
   - id: browser-safe-history-links
     type: browser
@@ -1552,7 +1553,6 @@ known_failures:
     status: historical. a2607e4 removed the text field, the visual viewport code, and the keyboard with it, so the condition cannot occur. Kept as the record of why the app never opens the on-screen keyboard
 
 gaps:
-  - "focus on a link that a sync merge moves into a group that forms closed falls to body, because the inside of a closed details takes no focus and rule 7 of history-list.js cannot put it back. Seen in headless Chromium on 2026-12-04 with two browsers on one address; no fix chosen, see Limits in plans/frontend_history_groups.md"
   - "history groups in Safari on an iPhone and in Firefox, by the author after deployment: focus kept on a link that moves, the arrival animation kept through a late title, and the tap target of the summary. If Safari does not put focus back after a move, that goes into Limits in plans/frontend_history_groups.md"
   - "find in page for a title inside a closed group, in any browser, by the author after deployment: where the browser opens the group to show the match, the group is still open after the next clean, because the toggle reached openDomains"
   - "the two tokens and the history on the author's deployment: the author deployed the Worker on 2026-12-02, and from outside without a token the new method rules, the CORS headers, and the surviving RESOLVER_TOKEN were confirmed. Still to check with the production token: the manifest lists history, which shows the v1 migration applied on the custom domain, a case the spike did not cover; then, once the frontend is deployed too, a link cleaned on the phone shows on a desktop browser with its title, and a shared address, once RESOLVER_SHARED_TOKEN is set, resolves and does not sync. The first call to the object after the deploy that creates it threw once in the spike; the app's next sync covers it"
