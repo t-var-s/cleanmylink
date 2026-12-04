@@ -6,6 +6,7 @@ import {
   openResolverSettingsChannel
 } from "./settings-storage.js";
 import { diffSegments } from "./diff.js";
+import { createHistoryList } from "./history-list.js";
 import { domainOf } from "./history-view.js";
 import { createResolver, normalizeMeta } from "./resolver.js";
 import { entriesEqual, entriesForResolver, mergeResolverEntries, resolverHistoryId } from "./sync.js";
@@ -131,6 +132,16 @@ export function createApp({
     resolver: createResolver({
       fetch: (...args) => fetchObject(...args),
       settings: () => app.state.resolverSettings
+    }),
+
+    // The list of saved links, kept between renders. The callbacks go through
+    // app when they are called, so a replaced function is the one heard.
+    historyList: createHistoryList({
+      documentObject,
+      list: documentObject.querySelector("#history-list"),
+      relativeTime: (timestamp) => app.history.relativeTime(timestamp),
+      canShare: (entry) => app.sharing.canShareEntry(entry),
+      onShare: (entry) => app.sharing.shareFromHistory(entry)
     }),
 
     resolving: {
@@ -586,6 +597,17 @@ export function createApp({
 
       async shareEntry(entry) {
         await navigatorObject.share(app.sharing.buildShareData(entry));
+      },
+
+      // A tap on a saved link. A share the user cancels is no error.
+      async shareFromHistory(entry) {
+        try {
+          await app.sharing.shareEntry(entry);
+        } catch (error) {
+          if (error?.name !== "AbortError") {
+            consoleObject.error("History link share failed", error);
+          }
+        }
       }
     },
 
@@ -801,76 +823,23 @@ export function createApp({
       },
 
       // The first render fades the whole list in. After a clean only the new
-      // entry animates, and a re-render for a layout change animates nothing.
+      // entry animates, and the list module keeps the rest as they are.
       renderHistory({ newUrl = null } = {}) {
         const entries = app.state.historyEntries;
-        const orderedEntries = app.ui.getOrderedEntries(entries);
         const isFirstRender = !app.state.historyRendered;
 
         app.state.historyRendered = true;
         app.elements.historyList.classList.toggle("is-entering", isFirstRender);
-        app.elements.historyList.innerHTML = "";
         app.elements.historyEmpty.textContent = entries.length > 0
           ? ""
           : "No links cleaned yet.";
         app.elements.historyEmpty.hidden = entries.length > 0;
         app.elements.historyEmpty.removeAttribute("aria-busy");
 
-        for (const entry of orderedEntries) {
-          const item = documentObject.createElement("li");
-          item.className = entry.url === newUrl ? "history-item is-new" : "history-item";
-
-          const link = documentObject.createElement("a");
-          link.className = "history-link";
-          link.href = entry.url;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-
-          if (app.sharing.canShareEntry(entry)) {
-            link.addEventListener("click", async (event) => {
-              event.preventDefault();
-
-              try {
-                await app.sharing.shareEntry(entry);
-              } catch (error) {
-                if (error?.name !== "AbortError") {
-                  consoleObject.error("History link share failed", error);
-                }
-              }
-            });
-          }
-
-          const title = entry.meta?.title;
-
-          const metaText = documentObject.createElement("span");
-          metaText.className = "history-meta";
-          metaText.textContent = `Saved ${app.history.relativeTime(entry.timestamp)}`;
-
-          // With a title the item reads the link's domain in the smaller type,
-          // then the title, so the user can see where a title points. The
-          // full URL is left out.
-          if (title) {
-            item.classList.toggle("has-title", true);
-            link.setAttribute("aria-label", title);
-
-            const domainText = documentObject.createElement("span");
-            domainText.className = "history-domain";
-            domainText.textContent = domainOf(entry.url);
-
-            const titleText = documentObject.createElement("span");
-            titleText.className = "history-title";
-            titleText.textContent = title;
-            link.append(domainText, titleText, metaText);
-          } else {
-            const urlText = documentObject.createElement("span");
-            urlText.className = "history-url";
-            urlText.textContent = entry.url;
-            link.append(urlText, metaText);
-          }
-
-          item.append(link);
-          app.elements.historyList.append(item);
-        }
+        const rows = app.ui.getOrderedEntries(entries).map((entry) => entry.meta?.title
+          ? { kind: "entry", entry, domain: domainOf(entry.url) }
+          : { kind: "entry", entry });
+        app.historyList.render(rows, { arrival: newUrl });
 
         app.ui.syncHistoryScroll();
       },

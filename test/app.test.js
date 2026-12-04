@@ -62,7 +62,43 @@ class FakeElement {
   }
 
   append(...children) {
+    children.forEach((child) => this.adopt(child));
     this.children.push(...children);
+  }
+
+  // A node put in a parent leaves the one it was in, as in the DOM.
+  adopt(node) {
+    if (node && typeof node === "object") {
+      node.parentNode?.removeChild(node);
+      node.parentNode = this;
+    }
+  }
+
+  insertBefore(node, reference) {
+    this.adopt(node);
+    const index = reference ? this.children.indexOf(reference) : -1;
+    this.children.splice(index === -1 ? this.children.length : index, 0, node);
+    return node;
+  }
+
+  removeChild(node) {
+    this.children.splice(this.children.indexOf(node), 1);
+    node.parentNode = null;
+    return node;
+  }
+
+  replaceChildren(...nodes) {
+    this.innerHTML = "";
+    this.append(...nodes);
+  }
+
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) {
+      if (current === this) {
+        return true;
+      }
+    }
+    return false;
   }
 
   addEventListener(type, handler) {
@@ -101,6 +137,9 @@ class FakeElement {
 
   set innerHTML(value) {
     this._innerHTML = value;
+    this.children.forEach((child) => {
+      child.parentNode = null;
+    });
     this.children = [];
   }
 
@@ -1842,6 +1881,175 @@ test("app marks the first history render as entering and only the newest entry a
   );
 });
 
+// A resolver answer that arrives after the clean, with a title.
+function lateTitle(app, url, title) {
+  return app.resolving.attachLate(url, { promise: Promise.resolve({ meta: { title } }) }, undefined);
+}
+
+// A link the test can tell was focused again, and how.
+function trackFocus(documentObject, element) {
+  const calls = [];
+  element.focus = (options) => {
+    calls.push(options);
+    documentObject.activeElement = element;
+  };
+  documentObject.activeElement = element;
+  return calls;
+}
+
+test("app keeps the item and its link through a late title and changes only what the title changes", async () => {
+  const older = { url: "https://example.com/older", timestamp: Date.now() - 60_000 };
+  const { app, documentObject } = createHarness({ historyEntries: [older] });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  await pasteOnPage(documentObject, "https://www.example.com/article?utm_source=x");
+  const [olderItem, item] = list.children;
+  const link = item.children[0];
+  const focusCalls = trackFocus(documentObject, link);
+  assert.deepEqual(link.children.map((child) => child.className), ["history-url", "history-meta"]);
+
+  assert.equal(await lateTitle(app, "https://www.example.com/article", "An article"), true);
+
+  assert.deepEqual(list.children, [olderItem, item]);
+  assert.equal(item.children[0], link);
+  assert.deepEqual(
+    link.children.map((child) => [child.className, child.textContent]),
+    [
+      ["history-domain", "example.com"],
+      ["history-title", "An article"],
+      ["history-meta", "Saved 1 min ago"]
+    ]
+  );
+  assert.equal(link.attributes.get("aria-label"), "An article");
+  assert.equal(item.classes.has("has-title"), true);
+  assert.equal(item.className, "history-item is-new");
+  assert.deepEqual(focusCalls, [], "focus that stayed put is left alone");
+});
+
+test("app keeps every item that was there through a merge that adds an entry", async () => {
+  const now = Date.now();
+  const { app, documentObject } = createHarness({ historyEntries: [
+    { url: "https://example.com/a", timestamp: now - 60_000, meta: { title: "A" } },
+    { url: "https://example.com/b", timestamp: now - 180_000 }
+  ] });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  const [itemB, itemA] = list.children;
+
+  assert.equal(await app.syncing.apply([{ url: "https://example.com/c", timestamp: now - 120_000 }], undefined), true);
+
+  assert.equal(list.children.length, 3);
+  assert.equal(list.children[0], itemB);
+  assert.equal(list.children[2], itemA);
+  assert.equal(list.children[1].children[0].href, "https://example.com/c");
+  assert.ok(list.children.every((item) => item.className === "history-item"));
+});
+
+test("app gives a link cleaned again a new item, marked new, in place of the old one", async () => {
+  const now = Date.now();
+  const { app, documentObject } = createHarness({ historyEntries: [
+    { url: "https://example.com/again", timestamp: now - 60_000 },
+    { url: "https://example.com/other", timestamp: now - 120_000 }
+  ] });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  const [otherItem, oldItem] = list.children;
+
+  await pasteOnPage(documentObject, "https://example.com/again");
+
+  assert.equal(list.children.length, 2);
+  assert.equal(list.children[0], otherItem);
+  assert.notEqual(list.children[1], oldItem);
+  assert.equal(list.children[1].className, "history-item is-new");
+  assert.equal(list.children[1].children[0].href, "https://example.com/again");
+  assert.equal(oldItem.parentNode, null);
+});
+
+test("app leaves the arrival running through a late title, and a second clean or a layout change ends it", async () => {
+  const { app, documentObject, windowObject } = createHarness({ historyEntries: [
+    { url: "https://example.com/old", timestamp: Date.now() - 60_000 }
+  ] });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  await pasteOnPage(documentObject, "https://example.com/first?utm_source=x");
+  await lateTitle(app, "https://example.com/first", "First");
+  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item is-new"]);
+  const first = list.children[1];
+
+  await pasteOnPage(documentObject, "https://example.com/second?utm_source=x");
+  assert.equal(list.children[1], first);
+  assert.deepEqual(
+    list.children.map((item) => item.className),
+    ["history-item", "history-item", "history-item is-new"]
+  );
+  assert.equal(first.classes.has("has-title"), true, "has-title is put back after className");
+
+  windowObject.innerWidth = 1280;
+  app.layout.apply();
+  assert.deepEqual(
+    list.children.map((item) => item.children[0].href),
+    ["https://example.com/second", "https://example.com/first", "https://example.com/old"]
+  );
+  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item", "history-item"]);
+  assert.equal(first.classes.has("has-title"), true);
+});
+
+test("app takes out the element of an entry that expires and keeps the others", async () => {
+  const now = Date.now();
+  const { app, documentObject } = createHarness({ historyEntries: [
+    { url: "https://example.com/a", timestamp: now - 60_000 },
+    { url: "https://example.com/b", timestamp: now - 120_000 },
+    { url: "https://example.com/c", timestamp: now - 180_000 }
+  ] });
+  const list = documentObject.querySelector("#history-list");
+
+  await app.init();
+  const [itemC, itemB, itemA] = list.children;
+  const focusCalls = trackFocus(documentObject, itemB.children[0]);
+
+  app.state.historyEntries[1].timestamp = now - app.config.historyTtlMs;
+  assert.equal(await app.syncing.apply([], undefined), true);
+
+  assert.deepEqual(list.children, [itemC, itemA]);
+  assert.equal(itemB.parentNode, null);
+  assert.deepEqual(focusCalls, [], "a link that left the list is not focused again");
+});
+
+test("app focuses a link again once after a move took its focus", async () => {
+  const now = Date.now();
+  const { app, documentObject, windowObject } = createHarness({ historyEntries: [
+    { url: "https://example.com/a", timestamp: now - 60_000 },
+    { url: "https://example.com/b", timestamp: now - 120_000 },
+    { url: "https://example.com/c", timestamp: now - 180_000 }
+  ] });
+  const list = documentObject.querySelector("#history-list");
+  const { body } = documentObject;
+
+  await app.init();
+  const link = list.children[1].children[0];
+  const focusCalls = trackFocus(documentObject, link);
+  // A browser moves focus to body when it moves the focused element.
+  const insertBefore = list.insertBefore.bind(list);
+  list.insertBefore = (node, reference) => {
+    documentObject.activeElement = body;
+    return insertBefore(node, reference);
+  };
+
+  windowObject.innerWidth = 1280;
+  app.layout.apply();
+
+  assert.deepEqual(
+    list.children.map((item) => item.children[0].href),
+    ["https://example.com/a", "https://example.com/b", "https://example.com/c"]
+  );
+  assert.deepEqual(focusCalls, [{ preventScroll: true }]);
+  assert.equal(documentObject.activeElement, link);
+});
+
 test("app loads history entries with and without meta and re-validates every meta field", async () => {
   const now = Date.now();
   const plainEntry = { url: "https://example.com/plain", timestamp: now - 1000 };
@@ -2531,6 +2739,7 @@ test("app writes an unlisted host at once, sends the offline URL, and attaches t
   assert.equal("meta" in app.state.historyEntries[0], false);
   // Mobile order: older above, newest nearest the panel.
   assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item is-new"]);
+  const cleanedItem = list.children[1];
 
   resolver.calls[0].answer(200, {
     version: 1,
@@ -2547,7 +2756,9 @@ test("app writes an unlisted host at once, sends the offline URL, and attaches t
     title: "An article about links",
     description: "How short links hide where they go."
   });
-  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item"]);
+  // The late title leaves the arrival running on the same item.
+  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item is-new"]);
+  assert.equal(list.children[1], cleanedItem);
   assert.deepEqual(list.children.map((item) => item.classes.has("has-title")), [false, true]);
   assert.equal(list.children[1].children[0].children[1].textContent, "An article about links");
   assert.equal(app.state.pendingResolves.size, 0);
@@ -3043,6 +3254,7 @@ test("app pushes the one entry a clean saved with keepalive, without the clean w
   assert.deepEqual(clipboardWrites, ["https://www.example.com/article"]);
   assert.deepEqual(statuses, ["All clear!"]);
   assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item is-new"]);
+  const cleanedItem = list.children[1];
   assert.equal(historyWrites.length, 1);
 
   assert.equal(resolver.calls.length, 2);
@@ -3060,8 +3272,10 @@ test("app pushes the one entry a clean saved with keepalive, without the clean w
   push.answer(200, { version: 1, entries: [sentEntries(push)[0], remote] });
   await flush();
   assert.deepEqual(app.state.historyEntries.map((entry) => entry.url), [saved.url, remote.url, older.url]);
-  // Mobile order, oldest first; nothing is marked new on a merge.
-  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item", "history-item"]);
+  // Mobile order, oldest first. The merge marks nothing new: the item it
+  // brings is plain, and the cleaned item is the same one, still arriving.
+  assert.deepEqual(list.children.map((item) => item.className), ["history-item", "history-item", "history-item is-new"]);
+  assert.equal(list.children[2], cleanedItem);
   assert.deepEqual(list.children.map((item) => item.classes.has("has-title")), [false, true, false]);
   assert.equal(historyWrites.length, 2);
 
