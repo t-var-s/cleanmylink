@@ -15,7 +15,6 @@ node_modules/
 !.env.example
 
 # Local AI assistant/project metadata
-references/plans/
 .agents/
 .claude/
 skills-lock.json
