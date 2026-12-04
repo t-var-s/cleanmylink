@@ -155,6 +155,7 @@ Example:
 - History is capped at 100 entries.
 - Each item opens in a new tab with safe external-link attributes if a share API isn't available. The link is shared otherwise.
 - An entry may carry a page title from the link resolver. With a title the item shows the title with only the domain of the URL above it in smaller type; without one it shows the URL alone. A re-clean of the same URL keeps the title it already had. Sharing an entry shares only its URL.
+- Three or more entries with a resolved title and the same domain are shown as one group: a row with the domain that opens to show the titles. A group sits where its newest entry would sit, and opens by itself when a link just cleaned comes in.
 
 Ordering rules:
 
