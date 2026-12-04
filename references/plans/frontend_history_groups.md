@@ -226,6 +226,23 @@ Each step ends with `npm test` passing and is one commit on `main`, in this orde
 - After deployment, by the author, by hand, in Safari on an iPhone and in Firefox, which playwright-cli has no browser for on this machine: the focus and animation checks above, and the tap target of the summary. If Safari does not put focus back after a move, that goes into Limits as it is found
 - After deployment, by the author, in any browser: find in page for a title inside a closed group. Where the browser opens the group to show the match, the group is still open after the next clean, because the `toggle` reached `openDomains`
 
+### Results in Chromium
+
+Step 6, on 2026-12-04, at commit `444016e`, in headless Chromium 158.0.8127.89 through playwright-cli, at 390x844 and 1440x800 unless a check is about one layout. Links were cleaned by a `paste` event dispatched on the page, and read through the DOM. Nothing in `src/` changed as a result.
+
+- Clean three links of one domain: passed on both. At the third title the three items became one open group, its newest item and its summary wholly in view, the mobile list pinned to its bottom. The item that moved into the group is not marked `is-new`, as rule 5 says
+- Close the group, clean a link of another domain: passed on both. The group stayed closed and moved one place, up on mobile and down on desktop
+- Open a group by hand near the bottom of a long mobile list: passed. With its summary just above the panel, a click opened it and brought its three items into view, the last one ending at the panel's top edge, 639 px, and none behind it. The section ends where the panel begins, so `scroll-margin-bottom` was not needed
+- Keyboard: passed on both. Tab reached the summary, which matched `:focus-visible`; Enter and Space closed and opened it; Tab then reached the first link inside, and skipped the group's links while it was closed
+- `--delay 150`, clean a link: passed on both. One animation, `history-enter-up` on mobile and `history-enter-left` on desktop, ran through the title without restarting: 100 ms and 183 ms on either side of the title on mobile, 133 ms and 150 ms on desktop, ending at 320 ms with the item still `history-item is-new has-title`
+- `--delay 2000`, clean a link and Tab to an older link before the title: passed on both. `document.activeElement` was the same link afterwards
+- `--delay 2000`, a third link of a domain with focus on one of the other two: passed on both. After the group formed, focus was on the same link inside the open group, still `:focus-visible`. The link fired `focusout` and then `focusin`, so the move took focus and rule 7 put it back
+- Focus a summary and resize from 390 to 1440 wide and back: passed. Focus stayed on the same summary both ways, a closed group stayed closed, and a group opened with Enter stayed open
+- `--history`, a second browser on the same address: passed. With the mobile list scrolled up to 60 px and a group opened by hand, a link cleaned in the other browser merged in on a `focus` event, and the list kept `scrollTop` 60 and the same group element, open. The other browser rendered the same group closed, as a merge forms it
+- The production policy under `npm run serve`: passed, at both widths. With a history seeded in IndexedDB, since the production `connect-src` does not reach the local resolver, opening, closing, a clean into the group, and a layout change reported no `securitypolicyviolation` and no console error
+
+Before these checks could run, `npm run resolver` gave most links no title: the answer arrived while the cleaned link was being saved, and the clean then skipped the late attach. That was a defect of the clean that predates this plan, fixed in its own commit, `4f85a6e`, before step 4.
+
 ## Limits
 
 The approach is expected to meet limits, and a refactor is accepted when it does. This section is how a limit is recognised as one, and not argued about afterwards. The table is filled in at step 7, as measurements, and again when `frontend_search.md` has been built on the same modules.
