@@ -71,6 +71,26 @@ What you may want to change in `wrangler.jsonc`:
 
   Deploy it with `npm run deploy:local`, and set the secret with `npx wrangler secret put RESOLVER_TOKEN --config wrangler.local.jsonc`. Cloudflare creates the DNS record and the certificate; a Custom Domain will not replace a DNS record that already exists for that hostname. Keep the same `name` and the secret stays with the Worker. The same file is the place for a host list or origins you would rather not commit.
 
+### Deploy credentials
+
+A plain `npx wrangler login` asks for every scope Wrangler knows, write access to D1, KV, Pages, Queues, AI, Containers, email and more across the whole account, and keeps the grant on your machine. The resolver needs a few of them. To log in with only those:
+
+```sh
+npx wrangler logout
+npx wrangler login --scopes account:read user:read workers_scripts:write workers_tail:read
+```
+
+With a domain of your own, add `zone:read workers_routes:write` for the Custom Domain.
+
+| Scope | What uses it |
+|---|---|
+| `account:read`, `user:read` | finding the account; `wrangler whoami` |
+| `workers_scripts:write` | the deploy, the secrets, the Durable Object and its migration, the rate limit binding, the `workers.dev` subdomain |
+| `workers_tail:read` | `wrangler tail`; leave it out if you read logs in the dashboard |
+| `zone:read`, `workers_routes:write` | a Custom Domain on a zone of yours |
+
+`npx wrangler login --scopes-list` lists every scope with what it allows. Wrangler adds `offline_access` itself, so the login lasts. `wrangler whoami` then warns that the scopes left out are missing; the warning compares the grant against Wrangler's default list and changes nothing. Running `wrangler login` without `--scopes`, as the warning suggests, asks for everything again. Should a command fail for lack of access, add the older, broader `workers:write` before anything else.
+
 ### Other platforms
 
 This project deploys to Cloudflare Workers and nothing else. The code under `src/` uses Web standard APIs and Hono, and only `src/index.ts` is specific to Workers, so another runtime needs only a small entry file, with a rate limiter of its own or none, and a history store of its own or none: anything that implements `HistoryStore` from `src/history.ts`, one `sync(incoming, now)` method that merges with `mergeHistory()` without letting two calls interleave, and removes entries as they expire. Without a store the resolver leaves `history` out of its manifest. It also needs one thing this code does not do: on Workers, Cloudflare's network refuses to connect a Worker to private addresses, and the resolver relies on that. On Node, Deno, Bun, or a host that does not filter outbound connections, you must add the resolved address check the contract describes, or the resolver can be used to reach the network it runs in. The contract's notes on platforms cover the options.
